@@ -184,7 +184,6 @@ class NodeForegroundService : Service() {
 
   private fun isBackgroundLocationActive(): Boolean {
     if (!SensitiveFeatureConfig.backgroundLocationEnabled) return false
-    if ((application as NodeApp).prefs.locationMode.value != LocationMode.Always) return false
     val fineGranted =
       ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
@@ -194,7 +193,9 @@ class NodeForegroundService : Service() {
     val backgroundGranted =
       ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
-    return (fineGranted || coarseGranted) && backgroundGranted
+    if ((!fineGranted && !coarseGranted) || !backgroundGranted) return false
+    // Do not initialize encrypted preferences when the OS cannot use background location.
+    return (application as NodeApp).prefs.locationMode.value == LocationMode.Always
   }
 
   companion object {
