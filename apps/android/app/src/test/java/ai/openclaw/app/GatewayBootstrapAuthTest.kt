@@ -26,6 +26,7 @@ import ai.openclaw.app.ui.GatewaySavedAuthAction
 import ai.openclaw.app.voice.MicCaptureManager
 import ai.openclaw.app.voice.TalkModeManager
 import android.Manifest
+import android.os.Looper
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1492,6 +1493,7 @@ class GatewayBootstrapAuthTest {
     shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
     val runtime = createTestRuntime(app)
     readField<CoroutineScope>(runtime, "scope").coroutineContext[Job]?.cancel()
+    shadowOf(Looper.getMainLooper()).idle()
     runtime.setTalkModeEnabled(true)
     val micCapture = readField<Lazy<MicCaptureManager>>(runtime, "micCapture\$delegate").value
     micCapture.setMicEnabled(true)
