@@ -29,6 +29,17 @@ const factories = [
 ] as const;
 
 describe("live transport adapter factories", () => {
+  it("keeps WhatsApp routing flows available without making them DM-safe CLI defaults", () => {
+    expect(whatsappQaAdapterFactory.scenarioIds).toEqual([
+      "dm-chat-baseline",
+      "channel-canary",
+      "channel-dm-group-routing",
+      "channel-mention-gating",
+      "channel-top-level-reply-shape",
+      "whatsapp-help-command",
+    ]);
+  });
+
   it.each([
     ["telegram", createTelegram],
     ["slack", createSlack],
