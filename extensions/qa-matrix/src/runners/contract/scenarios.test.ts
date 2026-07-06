@@ -979,10 +979,10 @@ describe("matrix live qa scenarios", () => {
         scenarios: [
           MATRIX_QA_SCENARIOS[0],
           {
-            id: "matrix-secondary-room-reply",
+            id: "matrix-secondary-room-open-trigger",
             standardId: "canary",
             timeoutMs: 60_000,
-            title: "Matrix restart resume",
+            title: "Matrix secondary topology",
             topology: {
               defaultRoomKey: "main",
               rooms: [
