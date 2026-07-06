@@ -117,7 +117,7 @@ private const val NODE_APPROVAL_COMMAND_FRESH_MS = 30_000L
 internal data class PendingNotificationNodeEvent(
   val event: String,
   val payloadJson: String?,
-  val gatewayId: String? = null,
+  val gatewayId: String,
 )
 
 private data class QueuedNotificationNodeEvent(
@@ -969,7 +969,7 @@ class NodeRuntime private constructor(
     val packageName = payload["packageName"].asStringOrNull()?.trim().orEmpty()
     if (packageName.isEmpty()) return false
     val policy = prefs.getNotificationForwardingPolicy(appPackageName = appContext.packageName)
-    if (event.gatewayId != null && event.gatewayId != prefs.gatewayRegistry.activeStableId.value) return false
+    if (event.gatewayId != prefs.gatewayRegistry.activeStableId.value) return false
     val eventSessionKey = payload["sessionKey"].asStringOrNull()?.trim()?.ifEmpty { null }
     return policy.enabled &&
       policy.sessionKey == eventSessionKey &&
@@ -980,11 +980,12 @@ class NodeRuntime private constructor(
   init {
     scope.launch { notificationOutbox.deliver() }
     DeviceNotificationListenerService.setNodeEventSink { event, payloadJson ->
+      val gatewayId = prefs.gatewayRegistry.activeStableId.value ?: return@setNodeEventSink
       notificationOutbox.enqueue(
         PendingNotificationNodeEvent(
           event = event,
           payloadJson = payloadJson,
-          gatewayId = prefs.gatewayRegistry.activeStableId.value,
+          gatewayId = gatewayId,
         ),
       )
     }

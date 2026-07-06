@@ -377,7 +377,7 @@ class GatewaySessionReconnectTest {
         val deliveryJob = launch { outbox.deliver() }
 
         try {
-          outbox.enqueue(PendingNotificationNodeEvent("notifications.changed", "{}"))
+          outbox.enqueue(PendingNotificationNodeEvent("notifications.changed", "{}", "gateway-a"))
           withTimeout(LIFECYCLE_TEST_TIMEOUT_MS) { rejectedNodeEvent.await() }
           outbox.onConnected()
           withTimeout(LIFECYCLE_TEST_TIMEOUT_MS) { receivedNodeEvent.await() }

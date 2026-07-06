@@ -338,9 +338,38 @@ class NotificationNodeEventOutboxTest {
       }
     }
 
+  @Test
+  fun gatewaySwitchDropsQueuedEventFromPreviousGateway() =
+    runBlocking {
+      val delivered = Channel<String>(Channel.UNLIMITED)
+      var activeGatewayId = "gateway-a"
+      var connected = false
+      val outbox =
+        NotificationNodeEventOutbox(
+          isAuthorized = { event -> event.gatewayId == activeGatewayId },
+          isConnected = { connected },
+        ) { pending ->
+          delivered.send(pending.gatewayId)
+          NodeEventSendOutcome.COMPLETED
+        }
+      val deliveryJob = launch { outbox.deliver() }
+
+      try {
+        outbox.enqueue(notificationEvent("queued"))
+        activeGatewayId = "gateway-b"
+        connected = true
+        outbox.onConnected()
+
+        assertEquals(null, withTimeoutOrNull(100) { delivered.receive() })
+      } finally {
+        deliveryJob.cancelAndJoin()
+      }
+    }
+
   private fun notificationEvent(payload: String) =
     PendingNotificationNodeEvent(
       event = "notifications.changed",
       payloadJson = payload,
+      gatewayId = "gateway-a",
     )
 }
