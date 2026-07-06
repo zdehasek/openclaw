@@ -2,7 +2,6 @@ package ai.openclaw.app
 
 import ai.openclaw.app.chat.ChatCacheDatabase
 import ai.openclaw.app.gateway.DeviceAuthStore
-import ai.openclaw.app.gateway.DeviceIdentityStore
 import android.app.Application
 import android.os.StrictMode
 import androidx.room.withTransaction
@@ -57,10 +56,7 @@ class NodeApp : Application() {
       database.close()
     }
     prefs.clearGatewayCredentials(gatewayId)
-    val deviceId = DeviceIdentityStore(this).loadOrCreate().deviceId
-    val deviceAuthStore = DeviceAuthStore(prefs)
-    deviceAuthStore.clearToken(gatewayId, deviceId, "node")
-    deviceAuthStore.clearToken(gatewayId, deviceId, "operator")
+    DeviceAuthStore(prefs).clearGateway(gatewayId)
     return true
   }
 

@@ -208,6 +208,32 @@ class ChatControllerOutboxTest {
     }
 
   @Test
+  fun offlineEnqueueUsesScopeCapturedWhenSendStarted() =
+    runTest {
+      val gateway = FakeGateway()
+      val outbox = FakeCommandOutbox()
+      val originalScope = ChatCacheScope(gatewayId = "gateway-a", connectionGeneration = 1L)
+      val replacementScope = ChatCacheScope(gatewayId = "gateway-b", connectionGeneration = 2L)
+      var scopeReads = 0
+      val chat =
+        ChatController(
+          scope = this,
+          json = json,
+          requestGateway = gateway::request,
+          cacheScope = {
+            scopeReads += 1
+            if (scopeReads <= 2) originalScope else replacementScope
+          },
+          commandOutbox = outbox,
+        )
+
+      assertTrue(chat.sendMessageAwaitAcceptance("private for A", "off", emptyList()))
+
+      assertEquals(listOf("gateway-a"), outbox.gatewayIds.values.toList())
+      assertEquals(listOf("private for A"), outbox.rows.values.map { it.text })
+    }
+
+  @Test
   fun offlineAttachmentSendsAreRejectedInsteadOfQueued() =
     runTest {
       val gateway = FakeGateway()

@@ -1,5 +1,13 @@
 package ai.openclaw.app
 
+import ai.openclaw.app.chat.ChatCacheDatabase
+import ai.openclaw.app.chat.ChatMessage
+import ai.openclaw.app.chat.ChatMessageContent
+import ai.openclaw.app.chat.ChatOutboxEnqueueResult
+import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.chat.ChatTranscriptCache
+import ai.openclaw.app.chat.RoomChatCommandOutbox
+import ai.openclaw.app.chat.RoomChatTranscriptCache
 import ai.openclaw.app.gateway.DeviceAuthStore
 import ai.openclaw.app.gateway.DeviceIdentityStore
 import ai.openclaw.app.gateway.GatewayConnectErrorDetails
@@ -12,6 +20,9 @@ import ai.openclaw.app.gateway.GatewayTlsProbeResult
 import ai.openclaw.app.node.ConnectionManager
 import ai.openclaw.app.node.InvokeDispatcher
 import ai.openclaw.app.protocol.OpenClawTalkCommand
+import ai.openclaw.app.ui.GatewayConnectConfig
+import ai.openclaw.app.ui.GatewayConnectPlan
+import ai.openclaw.app.ui.GatewaySavedAuthAction
 import ai.openclaw.app.voice.MicCaptureManager
 import ai.openclaw.app.voice.TalkModeManager
 import android.Manifest
@@ -22,6 +33,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -46,13 +58,90 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
+private class FailingClearTranscriptCache : ChatTranscriptCache {
+  override suspend fun loadSessions(gatewayId: String): List<ChatSessionEntry> = emptyList()
+
+  override suspend fun loadTranscript(
+    gatewayId: String,
+    sessionKey: String,
+  ): List<ChatMessage> = emptyList()
+
+  override suspend fun saveSessions(
+    gatewayId: String,
+    sessions: List<ChatSessionEntry>,
+    retainedSessionKey: String?,
+  ) = Unit
+
+  override suspend fun saveTranscript(
+    gatewayId: String,
+    sessionKey: String,
+    messages: List<ChatMessage>,
+  ) = Unit
+
+  override suspend fun deleteSession(
+    gatewayId: String,
+    sessionKey: String,
+  ) = Unit
+
+  override suspend fun clearGateway(gatewayId: String): Unit = error("cache unavailable")
+
+  override suspend fun clearAll(): Unit = error("cache unavailable")
+}
+
+private class BlockingClearTranscriptCache : ChatTranscriptCache {
+  val clearStarted = CompletableDeferred<Unit>()
+  val allowClear = CompletableDeferred<Unit>()
+
+  override suspend fun loadSessions(gatewayId: String): List<ChatSessionEntry> = emptyList()
+
+  override suspend fun loadTranscript(
+    gatewayId: String,
+    sessionKey: String,
+  ): List<ChatMessage> = emptyList()
+
+  override suspend fun saveSessions(
+    gatewayId: String,
+    sessions: List<ChatSessionEntry>,
+    retainedSessionKey: String?,
+  ) = Unit
+
+  override suspend fun saveTranscript(
+    gatewayId: String,
+    sessionKey: String,
+    messages: List<ChatMessage>,
+  ) = Unit
+
+  override suspend fun deleteSession(
+    gatewayId: String,
+    sessionKey: String,
+  ) = Unit
+
+  override suspend fun clearGateway(gatewayId: String) {
+    clearStarted.complete(Unit)
+    allowClear.await()
+  }
+
+  override suspend fun clearAll() {
+    clearStarted.complete(Unit)
+    allowClear.await()
+  }
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class GatewayBootstrapAuthTest {
   @Test
-  fun recreatedViewModelResetsProcessOwnedRuntime() {
+  fun recreatedViewModelRetiresProcessOwnedRuntimeForNewPairing() {
     val app = RuntimeEnvironment.getApplication() as NodeApp
-    val runtime = app.ensureRuntime()
+    val securePrefs =
+      app.getSharedPreferences(
+        "openclaw.node.secure.test.${UUID.randomUUID()}",
+        android.content.Context.MODE_PRIVATE,
+      )
+    val prefs = SecurePrefs(app, securePrefsOverride = securePrefs)
+    val runtime = NodeRuntime(app, prefs)
+    writeField(app, "prefs\$delegate", lazyOf(prefs))
+    writeField(app, "runtimeInstance", runtime)
     writeField(runtime, "connectedEndpoint", GatewayEndpoint.manual("old-gateway.example", 18789))
     val viewModel = MainViewModel(app)
     viewModel.pairNewGateway()
@@ -64,6 +153,115 @@ class GatewayBootstrapAuthTest {
 
     assertNull(readField<GatewayEndpoint?>(runtime, "connectedEndpoint"))
   }
+
+  @Test
+  fun appResetBeforeRuntimeClearsOnlyTargetGatewayState() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication() as NodeApp
+      val securePrefs =
+        app.getSharedPreferences(
+          "openclaw.node.secure.test.${UUID.randomUUID()}",
+          android.content.Context.MODE_PRIVATE,
+        )
+      val prefs = SecurePrefs(app, securePrefsOverride = securePrefs)
+      writeField(app, "prefs\$delegate", lazyOf(prefs))
+      writeField(app, "runtimeInstance", null)
+      val targetGatewayId = "target-${UUID.randomUUID()}"
+      val otherGatewayId = "other-${UUID.randomUUID()}"
+      val deviceId = DeviceIdentityStore(app).loadOrCreate().deviceId
+      val authStore = DeviceAuthStore(prefs)
+      prefs.saveGatewayCredentials(targetGatewayId, token = "target-token")
+      prefs.saveGatewayCredentials(otherGatewayId, token = "other-token")
+      authStore.saveToken(targetGatewayId, deviceId, "node", "target-node-token")
+      authStore.saveToken(targetGatewayId, "retired-device", "operator", "retired-operator-token")
+      authStore.saveToken(otherGatewayId, deviceId, "node", "other-node-token")
+      val seededDatabase = ChatCacheDatabase.open(app)
+      try {
+        val cache = RoomChatTranscriptCache(seededDatabase)
+        cache.saveTranscript(targetGatewayId, "main", listOf(cachedMessage("target")))
+        cache.saveTranscript(otherGatewayId, "main", listOf(cachedMessage("other")))
+      } finally {
+        seededDatabase.close()
+      }
+
+      assertTrue(app.resetGatewaySetupAuth(targetGatewayId))
+
+      assertNull(app.peekRuntime())
+      assertEquals(GatewayCredentials(), prefs.loadGatewayCredentials(targetGatewayId))
+      assertEquals("other-token", prefs.loadGatewayCredentials(otherGatewayId).token)
+      assertNull(authStore.loadToken(targetGatewayId, deviceId, "node"))
+      assertNull(authStore.loadToken(targetGatewayId, "retired-device", "operator"))
+      assertEquals("other-node-token", authStore.loadToken(otherGatewayId, deviceId, "node"))
+      val verifiedDatabase = ChatCacheDatabase.open(app)
+      try {
+        val cache = RoomChatTranscriptCache(verifiedDatabase)
+        assertTrue(cache.loadTranscript(targetGatewayId, "main").isEmpty())
+        assertEquals(
+          "other",
+          cache
+            .loadTranscript(otherGatewayId, "main")
+            .single()
+            .content
+            .single()
+            .text,
+        )
+      } finally {
+        verifiedDatabase.close()
+      }
+    }
+
+  @Test
+  fun supersedingDisconnectDoesNotStrandPurgedReplacementCredentials() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication() as NodeApp
+      val securePrefs =
+        app.getSharedPreferences(
+          "openclaw.node.secure.test.${UUID.randomUUID()}",
+          android.content.Context.MODE_PRIVATE,
+        )
+      val prefs = SecurePrefs(app, securePrefsOverride = securePrefs)
+      val transcriptCache = BlockingClearTranscriptCache()
+      val runtime = NodeRuntime(app, prefs, transcriptCache)
+      writeField(app, "prefs\$delegate", lazyOf(prefs))
+      writeField(app, "runtimeInstance", runtime)
+      val endpoint = GatewayEndpoint.manual("replacement.example", 18789)
+      prefs.gatewayRegistry.upsert(
+        GatewayRegistryEntry(
+          stableId = endpoint.stableId,
+          kind = GatewayRegistryEntryKind.MANUAL,
+          name = endpoint.name,
+          host = endpoint.host,
+          port = endpoint.port,
+          tls = false,
+        ),
+      )
+      prefs.saveGatewayCredentials(endpoint.stableId, token = "old-token")
+      val viewModel = MainViewModel(app)
+      viewModel.saveGatewayConfigAndConnect(
+        GatewayConnectPlan(
+          config =
+            GatewayConnectConfig(
+              host = endpoint.host,
+              port = endpoint.port,
+              tls = false,
+              bootstrapToken = "",
+              token = "replacement-token",
+              password = "",
+            ),
+          savedAuthAction = GatewaySavedAuthAction.REPLACE_CREDENTIALS,
+        ),
+      )
+      withTimeout(5_000) { transcriptCache.clearStarted.await() }
+
+      viewModel.disconnect()
+      transcriptCache.allowClear.complete(Unit)
+
+      withTimeout(5_000) {
+        while (prefs.loadGatewayCredentials(endpoint.stableId).token != "replacement-token") delay(10)
+      }
+      assertEquals("replacement-token", prefs.loadGatewayCredentials(endpoint.stableId).token)
+      assertNull(desiredConnection(runtime, "nodeSession"))
+    }
 
   @Test
   fun standaloneStatusPreservesLiveOperatorConnection() {
@@ -593,48 +791,147 @@ class GatewayBootstrapAuthTest {
     }
 
   @Test
-  fun refreshGatewayConnection_reconnectsSavedManualEndpointAfterDisconnect() {
-    val app = RuntimeEnvironment.getApplication()
-    val securePrefs =
-      app.getSharedPreferences(
-        "openclaw.node.secure.test.${UUID.randomUUID()}",
-        android.content.Context.MODE_PRIVATE,
+  fun forgetInactiveGatewayWaitsForRetiredSessionWorkBeforePurgingAuth() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication()
+      val securePrefs =
+        app.getSharedPreferences(
+          "openclaw.node.secure.test.${UUID.randomUUID()}",
+          android.content.Context.MODE_PRIVATE,
+        )
+      val prefs = SecurePrefs(app, securePrefsOverride = securePrefs)
+      val runtime = NodeRuntime(app, prefs)
+      val retired = GatewayEndpoint.manual("retired.example", 18789)
+      val active = GatewayEndpoint.manual("active.example", 18789)
+      prefs.saveGatewayCredentials(retired.stableId, token = "retired-token")
+      prefs.saveGatewayCustomHeaders(retired.stableId, mapOf("X-Retired" to "retired-secret"))
+      prefs.saveGatewayCustomHeaders(active.stableId, mapOf("X-Active" to "active-secret"))
+      writeField(runtime, "connectedEndpoint", active)
+      val retiredTail = Job()
+      writeField(readField<GatewaySession>(runtime, "operatorSession"), "disconnectTail", retiredTail)
+      writeField(readField<GatewaySession>(runtime, "nodeSession"), "disconnectTail", retiredTail)
+
+      val forget = async { runtime.forgetGateway(retired.stableId) }
+      delay(100)
+      assertFalse(forget.isCompleted)
+
+      retiredTail.complete()
+      assertTrue(withTimeout(5_000) { forget.await() })
+      assertEquals(GatewayCredentials(), prefs.loadGatewayCredentials(retired.stableId))
+      assertTrue(prefs.loadGatewayCustomHeaders(retired.stableId).isEmpty())
+      assertEquals(mapOf("X-Active" to "active-secret"), prefs.loadGatewayCustomHeaders(active.stableId))
+      assertEquals(active, readField<GatewayEndpoint?>(runtime, "connectedEndpoint"))
+      readField<CoroutineScope>(runtime, "scope").coroutineContext[Job]?.cancel()
+      Unit
+    }
+
+  @Test
+  fun unregisteredTlsTargetOwnsChatCacheScopeWhileTrustIsPending() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication()
+      val securePrefs =
+        app.getSharedPreferences(
+          "openclaw.node.secure.test.${UUID.randomUUID()}",
+          android.content.Context.MODE_PRIVATE,
+        )
+      val prefs = SecurePrefs(app, securePrefsOverride = securePrefs)
+      val previous = GatewayEndpoint.manual("previous.example", 18789)
+      val target =
+        GatewayEndpoint(
+          stableId = "discovered-target",
+          name = "Target",
+          host = "target.example",
+          port = 443,
+          tlsEnabled = true,
+        )
+      prefs.gatewayRegistry.upsert(
+        GatewayRegistryEntry(
+          stableId = previous.stableId,
+          kind = GatewayRegistryEntryKind.MANUAL,
+          name = previous.name,
+          host = previous.host,
+          port = previous.port,
+        ),
       )
-    val prefs = SecurePrefs(app, securePrefsOverride = securePrefs)
-    prefs.setManualEnabled(true)
-    prefs.setManualHost("127.0.0.1")
-    prefs.setManualPort(18789)
-    prefs.setManualTls(false)
-    val savedEndpoint = GatewayEndpoint.manual(host = "127.0.0.1", port = 18789)
-    prefs.gatewayRegistry.upsert(
-      GatewayRegistryEntry(
-        stableId = savedEndpoint.stableId,
-        kind = GatewayRegistryEntryKind.MANUAL,
-        name = savedEndpoint.name,
-        host = savedEndpoint.host,
-        port = savedEndpoint.port,
-        tls = false,
-      ),
-    )
-    prefs.gatewayRegistry.setActive(savedEndpoint.stableId)
-    prefs.saveGatewayCredentials(savedEndpoint.stableId, token = "shared-token")
-    val runtime = NodeRuntime(app, prefs)
+      prefs.gatewayRegistry.setActive(previous.stableId)
+      val probeStarted = CompletableDeferred<Unit>()
+      val probeResult = CompletableDeferred<GatewayTlsProbeResult>()
+      val runtime =
+        NodeRuntime(
+          app,
+          prefs,
+          tlsFingerprintProbe = { _, _ ->
+            probeStarted.complete(Unit)
+            probeResult.await()
+          },
+        )
+      writeField(runtime, "connectedEndpoint", previous)
 
-    runtime.connect(
-      GatewayEndpoint.manual(host = "127.0.0.1", port = 18789),
-      NodeRuntime.GatewayConnectAuth(token = "initial-token", bootstrapToken = null, password = null),
-    )
-    runtime.disconnect()
-    assertNull(desiredConnection(runtime, "nodeSession"))
+      assertTrue(runtime.connectSwitchingGateway(target))
+      probeStarted.await()
 
-    runtime.refreshGatewayConnection()
+      val cacheGatewayId =
+        runtime.javaClass
+          .getDeclaredMethod("chatCacheGatewayId")
+          .also { it.isAccessible = true }
+          .invoke(runtime) as String?
+      assertEquals(target.stableId, cacheGatewayId)
+      assertEquals(previous.stableId, prefs.gatewayRegistry.activeStableId.value)
 
-    val desired = desiredConnection(runtime, "nodeSession") ?: error("Expected desired node connection")
-    val endpoint = readField<GatewayEndpoint>(desired, "endpoint")
-    assertEquals("127.0.0.1", endpoint.host)
-    assertEquals(18789, endpoint.port)
-    assertEquals("shared-token", readField<String?>(desired, "token"))
-  }
+      runtime.disconnect()
+      probeResult.complete(GatewayTlsProbeResult(fingerprintSha256 = "aaaaaaaa"))
+      readField<CoroutineScope>(runtime, "scope").coroutineContext[Job]?.cancel()
+      Unit
+    }
+
+  @Test
+  fun refreshGatewayConnection_reconnectsSavedManualEndpointAfterDisconnect() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication()
+      val securePrefs =
+        app.getSharedPreferences(
+          "openclaw.node.secure.test.${UUID.randomUUID()}",
+          android.content.Context.MODE_PRIVATE,
+        )
+      val prefs = SecurePrefs(app, securePrefsOverride = securePrefs)
+      prefs.setManualEnabled(true)
+      prefs.setManualHost("127.0.0.1")
+      prefs.setManualPort(18789)
+      prefs.setManualTls(false)
+      val savedEndpoint = GatewayEndpoint.manual(host = "127.0.0.1", port = 18789)
+      prefs.gatewayRegistry.upsert(
+        GatewayRegistryEntry(
+          stableId = savedEndpoint.stableId,
+          kind = GatewayRegistryEntryKind.MANUAL,
+          name = savedEndpoint.name,
+          host = savedEndpoint.host,
+          port = savedEndpoint.port,
+          tls = false,
+        ),
+      )
+      prefs.gatewayRegistry.setActive(savedEndpoint.stableId)
+      prefs.saveGatewayCredentials(savedEndpoint.stableId, token = "shared-token")
+      val runtime = NodeRuntime(app, prefs)
+
+      runtime.connect(
+        GatewayEndpoint.manual(host = "127.0.0.1", port = 18789),
+        NodeRuntime.GatewayConnectAuth(token = "initial-token", bootstrapToken = null, password = null),
+      )
+      runtime.disconnect()
+      assertNull(desiredConnection(runtime, "nodeSession"))
+
+      runtime.refreshGatewayConnection()
+
+      val desired =
+        withTimeout(5_000) {
+          while (desiredConnection(runtime, "nodeSession") == null) delay(10)
+          desiredConnection(runtime, "nodeSession") ?: error("Expected desired node connection")
+        }
+      val endpoint = readField<GatewayEndpoint>(desired, "endpoint")
+      assertEquals("127.0.0.1", endpoint.host)
+      assertEquals(18789, endpoint.port)
+      assertEquals("shared-token", readField<String?>(desired, "token"))
+    }
 
   @Test
   fun connect_showsSecureEndpointGuidanceWhenTlsProbeFails() {
@@ -691,7 +988,7 @@ class GatewayBootstrapAuthTest {
   }
 
   @Test
-  fun resetGatewaySetupAuth_clearsOnlyTargetGatewayCredentialsAndDeviceTokens() =
+  fun resetGatewaySetupAuth_clearsOnlyTargetGatewayState() =
     runBlocking {
       val app = RuntimeEnvironment.getApplication()
       val securePrefs =
@@ -703,19 +1000,134 @@ class GatewayBootstrapAuthTest {
       val runtime = NodeRuntime(app, prefs)
       val deviceId = DeviceIdentityStore(app).loadOrCreate().deviceId
       val authStore = DeviceAuthStore(prefs)
-      val target = GatewayEndpoint.manual("target.example", 18789).stableId
-      val other = GatewayEndpoint.manual("other.example", 18789).stableId
-      prefs.saveGatewayCredentials(target, token = "target-token")
-      prefs.saveGatewayCredentials(other, token = "other-token")
-      authStore.saveToken(target, deviceId, "node", "target-node-token")
-      authStore.saveToken(other, deviceId, "node", "other-node-token")
+      val transcriptCache = readField<RoomChatTranscriptCache>(runtime, "chatTranscriptCache")
+      val commandOutbox = readField<RoomChatCommandOutbox>(runtime, "chatCommandOutbox")
+      val targetEndpoint = GatewayEndpoint.manual("target.example", 18789)
+      val targetGatewayId = targetEndpoint.stableId
+      val otherGatewayId = GatewayEndpoint.manual("other.example", 18789).stableId
+      prefs.saveGatewayCredentials(targetGatewayId, token = "target-token", password = "target-password")
+      prefs.saveGatewayCredentials(otherGatewayId, token = "other-token")
+      authStore.saveToken(targetGatewayId, deviceId, "node", "target-node-token")
+      authStore.saveToken(targetGatewayId, deviceId, "operator", "target-operator-token")
+      authStore.saveToken(otherGatewayId, deviceId, "node", "other-node-token")
+      writeField(runtime, "connectedEndpoint", targetEndpoint)
+      transcriptCache.saveTranscript(
+        gatewayId = targetGatewayId,
+        sessionKey = "main",
+        messages =
+          listOf(
+            ChatMessage(
+              id = "cached",
+              role = "assistant",
+              content = listOf(ChatMessageContent(type = "text", text = "stale transcript")),
+              timestampMs = 1L,
+            ),
+          ),
+      )
+      assertTrue(
+        commandOutbox.enqueue(
+          gatewayId = targetGatewayId,
+          sessionKey = "main",
+          text = "stale queued command",
+          thinkingLevel = "off",
+          nowMs = 1L,
+        ) is ChatOutboxEnqueueResult.Queued,
+      )
+      assertTrue(runtime.resetGatewaySetupAuth(targetGatewayId))
 
-      assertTrue(runtime.resetGatewaySetupAuth(target))
+      assertEquals(GatewayCredentials(), prefs.loadGatewayCredentials(targetGatewayId))
+      assertEquals("other-token", prefs.loadGatewayCredentials(otherGatewayId).token)
+      assertNull(authStore.loadToken(targetGatewayId, deviceId, "node"))
+      assertNull(authStore.loadToken(targetGatewayId, deviceId, "operator"))
+      assertEquals("other-node-token", authStore.loadToken(otherGatewayId, deviceId, "node"))
+      assertNull(readField<GatewayEndpoint?>(runtime, "connectedEndpoint"))
+      assertTrue(transcriptCache.loadTranscript(targetGatewayId, "main").isEmpty())
+      assertTrue(commandOutbox.load(targetGatewayId).isEmpty())
+    }
 
-      assertEquals(GatewayCredentials(), prefs.loadGatewayCredentials(target))
-      assertEquals("other-token", prefs.loadGatewayCredentials(other).token)
-      assertNull(authStore.loadToken(target, deviceId, "node"))
-      assertEquals("other-node-token", authStore.loadToken(other, deviceId, "node"))
+  @Test
+  fun resetGatewaySetupAuth_preservesCredentialsWhenCachePurgeFails() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication()
+      val securePrefs =
+        app.getSharedPreferences(
+          "openclaw.node.secure.test.${UUID.randomUUID()}",
+          android.content.Context.MODE_PRIVATE,
+        )
+      val prefs = SecurePrefs(app, securePrefsOverride = securePrefs)
+      val runtime = NodeRuntime(app, prefs, FailingClearTranscriptCache())
+      val deviceId = DeviceIdentityStore(app).loadOrCreate().deviceId
+      val authStore = DeviceAuthStore(prefs)
+      val gatewayId = GatewayEndpoint.manual("gateway.example", 18789).stableId
+      prefs.saveGatewayCredentials(gatewayId, token = "stale-shared-token")
+      authStore.saveToken(gatewayId, deviceId, "operator", "stale-operator-token")
+      assertFalse(runtime.resetGatewaySetupAuth(gatewayId))
+
+      assertEquals("stale-shared-token", prefs.loadGatewayCredentials(gatewayId).token)
+      assertEquals("stale-operator-token", authStore.loadToken(gatewayId, deviceId, "operator"))
+      assertEquals("Failed: couldn't clear offline chat data. Retry sign out.", runtime.statusText.value)
+    }
+
+  @Test
+  fun resetGatewaySetupAuthRejectsReplacementConnectionUntilResetCompletes() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication()
+      val securePrefs =
+        app.getSharedPreferences(
+          "openclaw.node.secure.test.${UUID.randomUUID()}",
+          android.content.Context.MODE_PRIVATE,
+        )
+      val prefs = SecurePrefs(app, securePrefsOverride = securePrefs)
+      val transcriptCache = BlockingClearTranscriptCache()
+      val runtime = NodeRuntime(app, prefs, transcriptCache)
+      val gatewayId = GatewayEndpoint.manual("target.example", 18789).stableId
+      val reset = async { runtime.resetGatewaySetupAuth(gatewayId) }
+      withTimeout(5_000) { transcriptCache.clearStarted.await() }
+
+      runtime.connect(GatewayEndpoint.manual("replacement.example", 18789))
+
+      val nodeSession = readField<GatewaySession>(runtime, "nodeSession")
+      assertNull(readField<Any?>(nodeSession, "desired"))
+      transcriptCache.allowClear.complete(Unit)
+      assertTrue(withTimeout(5_000) { reset.await() })
+      assertNull(readField<Any?>(nodeSession, "desired"))
+    }
+
+  @Test
+  fun resetGatewaySetupAuthRejectsTlsTrustPromptPublication() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication()
+      val securePrefs =
+        app.getSharedPreferences(
+          "openclaw.node.secure.test.${UUID.randomUUID()}",
+          android.content.Context.MODE_PRIVATE,
+        )
+      val transcriptCache = BlockingClearTranscriptCache()
+      val runtime = NodeRuntime(app, SecurePrefs(app, securePrefsOverride = securePrefs), transcriptCache)
+      val gatewayId = GatewayEndpoint.manual("target.example", 18789).stableId
+      val reset = async { runtime.resetGatewaySetupAuth(gatewayId) }
+      withTimeout(5_000) { transcriptCache.clearStarted.await() }
+      val connectAttemptId = readField<AtomicLong>(runtime, "connectAttemptSeq").get()
+      val staleAuth = NodeRuntime.GatewayConnectAuth(token = "stale-token", bootstrapToken = null, password = null)
+      val prompt =
+        NodeRuntime.GatewayTrustPrompt(
+          endpoint = GatewayEndpoint.manual("stale.example", 18789),
+          fingerprintSha256 = "AA:BB",
+          auth = staleAuth,
+        )
+      val method =
+        runtime.javaClass.getDeclaredMethod(
+          "publishGatewayTrustPromptIfCurrent",
+          Long::class.javaPrimitiveType,
+          NodeRuntime.GatewayTrustPrompt::class.java,
+        )
+      method.isAccessible = true
+
+      assertFalse(method.invoke(runtime, connectAttemptId, prompt) as Boolean)
+      assertNull(runtime.pendingGatewayTrust.value)
+      transcriptCache.allowClear.complete(Unit)
+      assertTrue(withTimeout(5_000) { reset.await() })
+      assertNull(runtime.pendingGatewayTrust.value)
     }
 
   @Test
@@ -818,7 +1230,9 @@ class GatewayBootstrapAuthTest {
         } finally {
           lifecycleDispatcher.close()
           runtime.disconnect()
-          readField<CoroutineScope>(runtime, "scope").coroutineContext[Job]?.cancel()
+          withTimeout(5_000) {
+            readField<CoroutineScope>(runtime, "scope").coroutineContext[Job]?.cancelAndJoin()
+          }
         }
       }
       Unit
@@ -936,6 +1350,57 @@ class GatewayBootstrapAuthTest {
         assertNull(retry.error)
         assertEquals("""{"captureId":"capture-1","status":"busy"}""", retry.payloadJson)
         assertEquals("capture-1", talkMode.activePushToTalkCaptureId)
+        assertFalse(readField<MutableStateFlow<Boolean>>(runtime, "externalAudioCaptureActive").value)
+      } finally {
+        preparationMutex.unlock()
+      }
+    }
+
+  @Test
+  @OptIn(ExperimentalCoroutinesApi::class)
+  fun talkPttOnceRechecksFinishingTurnAfterPreparationWait() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication()
+      shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+      val runtime = createTestRuntime(app)
+      val talkMode = readField<Lazy<TalkModeManager>>(runtime, "talkMode\$delegate").value
+      val dispatcher = readField<InvokeDispatcher>(runtime, "invokeDispatcher")
+      val preparationMutex = readField<Mutex>(runtime, "voiceCapturePreparationMutex")
+      preparationMutex.lock()
+      try {
+        val request = async { dispatcher.handleInvoke(OpenClawTalkCommand.PttOnce.rawValue, null) }
+        yield()
+        writeField(talkMode, "finishingPttCaptureId", "capture-finishing")
+        preparationMutex.unlock()
+
+        val result = withTimeout(5_000) { request.await() }
+
+        assertNull(result.error)
+        assertEquals("""{"captureId":"capture-finishing","status":"busy"}""", result.payloadJson)
+        assertFalse(readField<MutableStateFlow<Boolean>>(runtime, "externalAudioCaptureActive").value)
+        assertEquals(VoiceCaptureMode.Off, runtime.voiceCaptureMode.value)
+      } finally {
+        if (preparationMutex.isLocked) preparationMutex.unlock()
+      }
+    }
+
+  @Test
+  fun talkPttStartRejectsFinishingTurnWithoutPreparingCapture() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication()
+      shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+      val runtime = createTestRuntime(app)
+      val talkMode = readField<Lazy<TalkModeManager>>(runtime, "talkMode\$delegate").value
+      writeField(talkMode, "finishingPttCaptureId", "capture-1")
+      val dispatcher = readField<InvokeDispatcher>(runtime, "invokeDispatcher")
+      val preparationMutex = readField<Mutex>(runtime, "voiceCapturePreparationMutex")
+      preparationMutex.lock()
+      try {
+        val retry =
+          withTimeout(1_000) { dispatcher.handleInvoke(OpenClawTalkCommand.PttStart.rawValue, null) }
+
+        assertEquals("PTT_BUSY", retry.error?.code)
+        assertEquals("PTT_BUSY: previous push-to-talk turn is still finishing", retry.error?.message)
         assertFalse(readField<MutableStateFlow<Boolean>>(runtime, "externalAudioCaptureActive").value)
       } finally {
         preparationMutex.unlock()
@@ -1086,6 +1551,14 @@ class GatewayBootstrapAuthTest {
     }
     error("Expected pending gateway trust prompt")
   }
+
+  private fun cachedMessage(text: String): ChatMessage =
+    ChatMessage(
+      id = text,
+      role = "assistant",
+      content = listOf(ChatMessageContent(type = "text", text = text)),
+      timestampMs = 1L,
+    )
 
   private fun createTestRuntime(app: android.app.Application): NodeRuntime {
     val securePrefs =

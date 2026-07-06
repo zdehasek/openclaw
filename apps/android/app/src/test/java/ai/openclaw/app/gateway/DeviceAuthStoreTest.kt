@@ -63,4 +63,27 @@ class DeviceAuthStoreTest {
     assertEquals(null, store.loadToken("gateway-a", "device-1", "operator"))
     assertEquals("token-b", store.loadToken("gateway-b", "device-1", "operator"))
   }
+
+  @Test
+  fun clearGatewayRemovesEveryDeviceWithoutPrefixCollisions() {
+    val app = RuntimeEnvironment.getApplication()
+    val securePrefs =
+      app.getSharedPreferences(
+        "openclaw.node.secure.test.${UUID.randomUUID()}",
+        Context.MODE_PRIVATE,
+      )
+    val prefs = SecurePrefs(app, securePrefsOverride = securePrefs)
+    val store = DeviceAuthStore(prefs)
+    val target = "gateway.example"
+    val neighbor = "gateway.example.child"
+    store.saveToken(target, "old-device", "node", "old-node")
+    store.saveToken(target, "current-device", "operator", "current-operator")
+    store.saveToken(neighbor, "current-device", "operator", "neighbor-operator")
+
+    store.clearGateway(target)
+
+    assertEquals(null, store.loadToken(target, "old-device", "node"))
+    assertEquals(null, store.loadToken(target, "current-device", "operator"))
+    assertEquals("neighbor-operator", store.loadToken(neighbor, "current-device", "operator"))
+  }
 }

@@ -193,7 +193,8 @@ class SecurePrefsTest {
     val context = RuntimeEnvironment.getApplication()
     val plainPrefs = context.getSharedPreferences("openclaw.node", Context.MODE_PRIVATE)
     plainPrefs.edit().clear().commit()
-    val prefs = SecurePrefs(context)
+    val securePrefs = context.getSharedPreferences("secure-prefs-test-${UUID.randomUUID()}", Context.MODE_PRIVATE)
+    val prefs = SecurePrefs(context, securePrefs)
 
     prefs.toggleModelFavorite(" anthropic/claude-opus-4 ")
     prefs.toggleModelFavorite("openai/gpt-5")
@@ -205,7 +206,7 @@ class SecurePrefsTest {
       listOf("openai/gpt-5", "anthropic/claude-opus-4"),
       prefs.modelFavorites.value,
     )
-    assertEquals(prefs.modelFavorites.value, SecurePrefs(context).modelFavorites.value)
+    assertEquals(prefs.modelFavorites.value, SecurePrefs(context, securePrefs).modelFavorites.value)
   }
 
   @Test
@@ -213,7 +214,8 @@ class SecurePrefsTest {
     val context = RuntimeEnvironment.getApplication()
     val plainPrefs = context.getSharedPreferences("openclaw.node", Context.MODE_PRIVATE)
     plainPrefs.edit().clear().commit()
-    val prefs = SecurePrefs(context)
+    val securePrefs = context.getSharedPreferences("secure-prefs-test-${UUID.randomUUID()}", Context.MODE_PRIVATE)
+    val prefs = SecurePrefs(context, securePrefs)
 
     (1..6).forEach { index -> prefs.recordModelRecent("provider/model-$index") }
     prefs.recordModelRecent(" provider/model-3 ")
@@ -229,7 +231,7 @@ class SecurePrefsTest {
       ),
       prefs.modelRecents.value,
     )
-    assertEquals(prefs.modelRecents.value, SecurePrefs(context).modelRecents.value)
+    assertEquals(prefs.modelRecents.value, SecurePrefs(context, securePrefs).modelRecents.value)
   }
 
   @Test
@@ -281,7 +283,7 @@ class SecurePrefsTest {
   }
 
   @Test
-  fun gatewayCustomHeaders_explicitClearRemovesOnlyCustomHeaderCredentials() {
+  fun gatewayCustomHeaders_clearRemovesOnlyTargetGatewayCredentials() {
     val context = RuntimeEnvironment.getApplication()
     val securePrefs = context.getSharedPreferences("openclaw.node.secure.test.headers3", Context.MODE_PRIVATE)
     securePrefs.edit().clear().commit()
@@ -290,10 +292,13 @@ class SecurePrefsTest {
     prefs.saveGatewayCustomHeaders("manual|two.example|443", mapOf("X-Two" to "secret-two"))
     prefs.putString("unrelated.secret", "keep")
 
-    prefs.clearGatewayCustomHeaders()
+    prefs.clearGatewayCustomHeaders("manual|one.example|443")
 
     assertTrue(prefs.loadGatewayCustomHeaders("manual|one.example|443").isEmpty())
-    assertTrue(prefs.loadGatewayCustomHeaders("manual|two.example|443").isEmpty())
+    assertEquals(
+      mapOf("X-Two" to "secret-two"),
+      prefs.loadGatewayCustomHeaders("manual|two.example|443"),
+    )
     assertEquals("keep", prefs.getString("unrelated.secret"))
   }
 }

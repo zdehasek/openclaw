@@ -63,7 +63,8 @@ internal class MicCaptureManager(
    */
   private val sendToGateway: suspend (message: String, onRunIdKnown: (String) -> Unit) -> ChatSendAck,
   private val refreshAfterTerminalSuccess: suspend () -> Unit = {},
-  private val speakAssistantReply: suspend (String) -> Unit = {},
+  private val gatewayStableId: () -> String? = { null },
+  private val speakAssistantReply: suspend (String, String) -> Unit = { _, _ -> },
 ) {
   companion object {
     private const val tag = "MicCapture"
@@ -657,9 +658,10 @@ internal class MicCaptureManager(
   private fun playAssistantReplyAsync(text: String) {
     val spoken = text.trim()
     if (spoken.isEmpty()) return
+    val expectedGatewayStableId = gatewayStableId()?.trim()?.takeIf { it.isNotEmpty() } ?: return
     scope.launch {
       try {
-        speakAssistantReply(spoken)
+        speakAssistantReply(expectedGatewayStableId, spoken)
       } catch (err: Throwable) {
         Log.w(tag, "assistant speech failed: ${err.message ?: err::class.simpleName}")
       }

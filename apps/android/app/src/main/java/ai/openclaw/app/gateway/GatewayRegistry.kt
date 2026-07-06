@@ -101,11 +101,12 @@ class GatewayRegistryStore(
     synchronized(mutationLock) {
       val normalized = stableId.trim()
       _entries.value = _entries.value.filterNot { it.stableId == normalized }
-      if (_activeStableId.value == normalized) {
+      val removedActive = _activeStableId.value == normalized
+      if (removedActive) {
         _activeStableId.value = null
-        onActiveChanged?.invoke(null)
       }
       persist()
+      if (removedActive) onActiveChanged?.invoke(null)
     }
 
   fun activeEntry(): GatewayRegistryEntry? =

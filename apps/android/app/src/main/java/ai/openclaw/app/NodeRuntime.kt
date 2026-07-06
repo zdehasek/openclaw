@@ -1023,6 +1023,7 @@ class NodeRuntime private constructor(
    */
   private fun chatCacheGatewayId(): String? {
     connectedEndpoint?.stableId?.let { return it }
+    connectingEndpointStableId?.let { return it }
     return prefs.gatewayRegistry.activeStableId.value
   }
 
@@ -1118,11 +1119,12 @@ class NodeRuntime private constructor(
       refreshAfterTerminalSuccess = {
         chat.refresh()
       },
-      speakAssistantReply = { text ->
+      gatewayStableId = { connectedEndpoint?.stableId },
+      speakAssistantReply = { gatewayId, text ->
         // Voice-tab replies should speak through the dedicated reply speaker.
         // Relying on talkMode.ttsOnAllResponses here can drop playback if the
         // chat-event path misses the terminal event for this turn.
-        voiceReplySpeaker.speakAssistantReply(text)
+        voiceReplySpeaker.speakAssistantReply(text, expectedGatewayStableId = gatewayId)
       },
     )
   }
@@ -1473,7 +1475,7 @@ class NodeRuntime private constructor(
         _pendingGatewayTrust.value = null
         chat.onGatewayScopeChanging(retireRunState = true)
       }
-      drainIdleGatewaySessionTails()
+      fenceGatewaySessionTails()
       // A deliberate disconnect retains reconnect ownership. Authentication replacement does not.
       chat.onGatewayScopeChanging(retireRunState = true)
       // Replacing authentication retires the old identity even when the endpoint is unchanged.
@@ -1486,9 +1488,7 @@ class NodeRuntime private constructor(
           }.isSuccess
       if (!cacheCleared) return false
       prefs.clearGatewayCredentials(stableId)
-      val deviceId = identityStore.loadOrCreate().deviceId
-      deviceAuthStore.clearToken(stableId, deviceId, "node")
-      deviceAuthStore.clearToken(stableId, deviceId, "operator")
+      deviceAuthStore.clearGateway(stableId)
       true
     } finally {
       synchronized(gatewayAuthLifecycleLock) { gatewayAuthResetInProgress = false }
@@ -1877,6 +1877,12 @@ class NodeRuntime private constructor(
 
   private suspend fun handleTalkPttStart(): GatewaySession.InvokeResult =
     runTalkPttCommand {
+      talkMode.finishingPushToTalkCaptureId?.let {
+        return@runTalkPttCommand GatewaySession.InvokeResult.error(
+          code = "PTT_BUSY",
+          message = "PTT_BUSY: previous push-to-talk turn is still finishing",
+        )
+      }
       val lifecycleEpoch = voiceLifecycleEpoch.get()
       val commandEpoch = talkPttCommandEpoch.get()
       if (!_isForeground.value) {
@@ -1915,14 +1921,17 @@ class NodeRuntime private constructor(
 
   private suspend fun handleTalkPttOnce(): GatewaySession.InvokeResult =
     runTalkPttCommand {
-      talkMode.activePushToTalkCaptureId?.let { captureId ->
-        val payload = TalkPttStopPayload(captureId = captureId, transcript = null, status = "busy")
-        return@runTalkPttCommand GatewaySession.InvokeResult.ok(payload.toJson())
+      currentTalkPttOnceBusy()?.let { busy ->
+        return@runTalkPttCommand GatewaySession.InvokeResult.ok(busy.payload.toJson())
       }
       val lifecycleEpoch = voiceLifecycleEpoch.get()
       val commandEpoch = talkPttCommandEpoch.get()
       val start =
-        withPreparedTalkPttCommand(lifecycleEpoch, commandEpoch) { ownershipEpoch ->
+        withPreparedTalkPttCommand(
+          lifecycleEpoch = lifecycleEpoch,
+          commandEpoch = commandEpoch,
+          beforePrepare = ::currentTalkPttOnceBusy,
+        ) { ownershipEpoch ->
           val started =
             talkMode.beginPushToTalkOnce(
               canStartCapture = {
@@ -1932,12 +1941,11 @@ class NodeRuntime private constructor(
                   voiceCaptureOwnershipEpoch.get() == ownershipEpoch
               },
             )
-          val captureId =
-            when (started) {
-              is TalkPttOnceStart.Busy -> started.payload.captureId
-              is TalkPttOnceStart.Started -> started.captureId
-            }
-          recordTalkPttOwnership(captureId = captureId, ownershipEpoch = ownershipEpoch)
+          when (started) {
+            is TalkPttOnceStart.Busy -> cleanupFailedTalkCapture(ownershipEpoch)
+            is TalkPttOnceStart.Started ->
+              recordTalkPttOwnership(captureId = started.captureId, ownershipEpoch = ownershipEpoch)
+          }
           started
         }
       val payload =
@@ -1951,9 +1959,17 @@ class NodeRuntime private constructor(
       GatewaySession.InvokeResult.ok(payload.toJson())
     }
 
+  private fun currentTalkPttOnceBusy(): TalkPttOnceStart.Busy? {
+    val captureId = talkMode.activePushToTalkCaptureId ?: talkMode.finishingPushToTalkCaptureId ?: return null
+    return TalkPttOnceStart.Busy(
+      TalkPttStopPayload(captureId = captureId, transcript = null, status = "busy"),
+    )
+  }
+
   private suspend fun <T> withPreparedTalkPttCommand(
     lifecycleEpoch: Long,
     commandEpoch: Long,
+    beforePrepare: () -> T? = { null },
     block: suspend (ownershipEpoch: Long) -> T,
   ): T =
     voiceCapturePreparationMutex.withLock {
@@ -1966,6 +1982,7 @@ class NodeRuntime private constructor(
       ) {
         throw IllegalStateException("NODE_BACKGROUND_UNAVAILABLE: command requires foreground")
       }
+      beforePrepare()?.let { return@withLock it }
       val ownershipEpoch = prepareTalkCapture(lifecycleEpoch, commandEpoch)
       try {
         if (
@@ -2785,7 +2802,7 @@ class NodeRuntime private constructor(
       } else if (wasActive) {
         prepareDisconnect(retireRunState = true)
       }
-      drainIdleGatewaySessionTails()
+      fenceGatewaySessionTails()
       val cacheCleared =
         runCatching { chat.clearGatewayCache(normalized) }
           .onFailure { err ->
@@ -2793,10 +2810,9 @@ class NodeRuntime private constructor(
             setStandaloneGatewayStatus("Failed: couldn't clear offline gateway data. Retry forget.")
           }.isSuccess
       if (!cacheCleared) return false
-      val deviceId = identityStore.loadOrCreate().deviceId
-      deviceAuthStore.clearToken(normalized, deviceId, "node")
-      deviceAuthStore.clearToken(normalized, deviceId, "operator")
+      deviceAuthStore.clearGateway(normalized)
       prefs.clearGatewayCredentials(normalized)
+      prefs.clearGatewayCustomHeaders(normalized)
       prefs.clearGatewayTlsFingerprint(normalized)
       prefs.clearNotificationForwardingSessionKey(normalized)
       prefs.gatewayRegistry.remove(normalized)
@@ -2853,7 +2869,13 @@ class NodeRuntime private constructor(
     }
   }
 
-  private suspend fun drainIdleGatewaySessionTails() {
+  private suspend fun fenceGatewaySessionTails() {
+    // A previous endpoint can still be finishing token persistence after the next endpoint became
+    // active. Fence that detached work before deleting authentication for either endpoint.
+    coroutineScope {
+      launch { operatorSession.joinRetiredConnections() }
+      launch { nodeSession.joinRetiredConnections() }
+    }
     if (connectedEndpoint != null || connectingEndpointStableId != null) return
     coroutineScope {
       launch { operatorSession.disconnectAndJoin() }
@@ -2992,9 +3014,40 @@ class NodeRuntime private constructor(
     chat.refresh()
   }
 
-  fun refreshChatSessions(limit: Int? = null) {
-    chat.refreshSessions(limit = limit)
+  fun refreshChatSessions(
+    limit: Int? = null,
+    archived: Boolean = false,
+  ) {
+    chat.refreshSessions(limit = limit, archived = archived)
   }
+
+  suspend fun patchChatSession(
+    key: String,
+    label: String? = null,
+    clearLabel: Boolean = false,
+    category: String? = null,
+    clearCategory: Boolean = false,
+    pinned: Boolean? = null,
+    archived: Boolean? = null,
+    unread: Boolean? = null,
+  ) {
+    chat.patchSession(
+      key = key,
+      label = label,
+      clearLabel = clearLabel,
+      category = category,
+      clearCategory = clearCategory,
+      pinned = pinned,
+      archived = archived,
+      unread = unread,
+    )
+  }
+
+  suspend fun deleteChatSession(key: String) {
+    chat.deleteSession(key)
+  }
+
+  suspend fun forkChatSession(parentKey: String): String? = chat.forkSession(parentKey)
 
   fun setChatThinkingLevel(level: String) {
     chat.setThinkingLevel(level)

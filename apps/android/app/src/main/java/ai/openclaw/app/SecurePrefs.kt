@@ -442,13 +442,9 @@ class SecurePrefs(
     securePrefs.edit { putString(key, json.encodeToString(sanitized)) }
   }
 
-  /** Forgets every gateway's proxy credentials during an explicit sign-out/re-pair action. */
-  fun clearGatewayCustomHeaders() {
-    val keys = securePrefs.all.keys.filter { it.startsWith(gatewayCustomHeadersKeyPrefix) }
-    if (keys.isEmpty()) return
-    securePrefs.edit {
-      for (key in keys) remove(key)
-    }
+  /** Forgets proxy credentials only for the retired gateway. */
+  fun clearGatewayCustomHeaders(stableId: String) {
+    securePrefs.edit { remove(gatewayCustomHeadersKey(stableId)) }
   }
 
   private fun gatewayCustomHeadersKey(stableId: String) = "$gatewayCustomHeadersKeyPrefix${stableId.trim()}"

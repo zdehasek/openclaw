@@ -287,6 +287,12 @@ class GatewaySession(
     scheduleDisconnect().join()
   }
 
+  /** Waits for already-retired sockets without disturbing the current desired connection. */
+  suspend fun joinRetiredConnections() {
+    val retiredTail = synchronized(lifecycleLock) { disconnectTail }
+    retiredTail?.join()
+  }
+
   private fun scheduleDisconnect(): Job {
     val jobToCancel: Job?
     val connectionToClose: Connection?
@@ -464,6 +470,13 @@ class GatewaySession(
     paramsJson: String?,
     timeoutMs: Long = 15_000,
   ): RpcResult = requestDetailed(expectedEndpointStableId = null, method, paramsJson, timeoutMs)
+
+  internal suspend fun requestDetailedForEndpoint(
+    expectedEndpointStableId: String,
+    method: String,
+    paramsJson: String?,
+    timeoutMs: Long = 15_000,
+  ): RpcResult = requestDetailed(expectedEndpointStableId, method, paramsJson, timeoutMs)
 
   private suspend fun requestDetailed(
     expectedEndpointStableId: String?,

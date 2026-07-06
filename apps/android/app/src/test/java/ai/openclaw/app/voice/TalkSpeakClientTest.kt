@@ -9,6 +9,27 @@ import org.junit.Test
 
 class TalkSpeakClientTest {
   @Test
+  fun forwardsExpectedGatewayScopeToRpc() =
+    runTest {
+      var capturedGatewayId: String? = null
+      val client =
+        TalkSpeakClient(
+          requestDetailed = { gatewayId, _, _, _ ->
+            capturedGatewayId = gatewayId
+            GatewaySession.RpcResult(
+              ok = false,
+              payloadJson = null,
+              error = GatewaySession.ErrorShape(code = "UNAVAILABLE", message = "not connected"),
+            )
+          },
+        )
+
+      client.synthesize(text = "private reply", directive = null, expectedGatewayStableId = "gateway-a")
+
+      assertEquals("gateway-a", capturedGatewayId)
+    }
+
+  @Test
   fun buildsRequestFromDirective() {
     val request =
       TalkSpeakRequest.from(
@@ -53,7 +74,7 @@ class TalkSpeakClientTest {
     runTest {
       val client =
         TalkSpeakClient(
-          requestDetailed = { _, _, _ ->
+          requestDetailed = { _, _, _, _ ->
             GatewaySession.RpcResult(
               ok = false,
               payloadJson = null,
@@ -82,7 +103,7 @@ class TalkSpeakClientTest {
     runTest {
       val client =
         TalkSpeakClient(
-          requestDetailed = { _, _, _ ->
+          requestDetailed = { _, _, _, _ ->
             GatewaySession.RpcResult(
               ok = false,
               payloadJson = null,
@@ -111,7 +132,7 @@ class TalkSpeakClientTest {
     runTest {
       val client =
         TalkSpeakClient(
-          requestDetailed = { _, _, _ ->
+          requestDetailed = { _, _, _, _ ->
             GatewaySession.RpcResult(
               ok = false,
               payloadJson = null,

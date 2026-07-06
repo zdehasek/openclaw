@@ -38,6 +38,7 @@ internal interface TalkSpeechSynthesizing {
   suspend fun synthesize(
     text: String,
     directive: TalkDirective?,
+    expectedGatewayStableId: String? = null,
   ): TalkSpeakResult
 }
 
@@ -45,11 +46,12 @@ internal interface TalkSpeechSynthesizing {
 internal class TalkSpeakClient(
   private val session: GatewaySession? = null,
   private val json: Json = Json { ignoreUnknownKeys = true },
-  private val requestDetailed: (suspend (String, String, Long) -> GatewaySession.RpcResult)? = null,
+  private val requestDetailed: (suspend (String?, String, String, Long) -> GatewaySession.RpcResult)? = null,
 ) : TalkSpeechSynthesizing {
   override suspend fun synthesize(
     text: String,
     directive: TalkDirective?,
+    expectedGatewayStableId: String?,
   ): TalkSpeakResult {
     val response =
       try {
@@ -57,6 +59,7 @@ internal class TalkSpeakClient(
           method = "talk.speak",
           paramsJson = json.encodeToString(TalkSpeakRequest.from(text = text, directive = directive)),
           timeoutMs = 45_000,
+          expectedGatewayStableId = expectedGatewayStableId,
         )
       } catch (err: Throwable) {
         return TalkSpeakResult.Failure(err.message ?: "talk.speak request failed")
@@ -111,10 +114,20 @@ internal class TalkSpeakClient(
     method: String,
     paramsJson: String,
     timeoutMs: Long,
+    expectedGatewayStableId: String?,
   ): GatewaySession.RpcResult {
-    requestDetailed?.let { return it(method, paramsJson, timeoutMs) }
+    requestDetailed?.let { return it(expectedGatewayStableId, method, paramsJson, timeoutMs) }
     val activeSession = session ?: throw IllegalStateException("session missing")
-    return activeSession.requestDetailed(method = method, paramsJson = paramsJson, timeoutMs = timeoutMs)
+    return if (expectedGatewayStableId == null) {
+      activeSession.requestDetailed(method = method, paramsJson = paramsJson, timeoutMs = timeoutMs)
+    } else {
+      activeSession.requestDetailedForEndpoint(
+        expectedEndpointStableId = expectedGatewayStableId,
+        method = method,
+        paramsJson = paramsJson,
+        timeoutMs = timeoutMs,
+      )
+    }
   }
 }
 

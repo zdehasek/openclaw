@@ -137,6 +137,29 @@ class MicCaptureManagerTest {
 
   @Test
   @OptIn(ExperimentalCoroutinesApi::class)
+  fun delayedAssistantPlaybackRetainsOriginGatewayScope() =
+    runTest {
+      var activeGatewayId = "gateway-a"
+      val spoken = mutableListOf<Pair<String, String>>()
+      val manager =
+        createManager(
+          scope = this,
+          gatewayStableId = { activeGatewayId },
+          speakAssistantReply = { gatewayId, text -> spoken += gatewayId to text },
+        )
+      manager.onGatewayConnectionChanged(true)
+      manager.submitTranscribedMessage("voice request")
+      runCurrent()
+
+      manager.handleGatewayEvent("chat", chatFinalPayload(runId = "run-1", text = "private reply"))
+      activeGatewayId = "gateway-b"
+      advanceUntilIdle()
+
+      assertEquals(listOf("gateway-a" to "private reply"), spoken)
+    }
+
+  @Test
+  @OptIn(ExperimentalCoroutinesApi::class)
   fun terminalGatewayTimeoutSendDoesNotAcceptDelayedOldRunEvents() =
     runTest {
       val manager =
@@ -345,6 +368,8 @@ class MicCaptureManagerTest {
       ChatSendAck(runId = "run-1", status = "started")
     },
     refreshAfterTerminalSuccess: suspend () -> Unit = {},
+    gatewayStableId: () -> String? = { "gateway-a" },
+    speakAssistantReply: suspend (String, String) -> Unit = { _, _ -> },
   ): MicCaptureManager =
     MicCaptureManager(
       context =
@@ -362,6 +387,8 @@ class MicCaptureManagerTest {
       closeTranscriptionSession = { session -> closeTranscriptionSession(session.id) },
       sendToGateway = sendToGateway,
       refreshAfterTerminalSuccess = refreshAfterTerminalSuccess,
+      gatewayStableId = gatewayStableId,
+      speakAssistantReply = speakAssistantReply,
     )
 
   private fun setTranscriptionSession(

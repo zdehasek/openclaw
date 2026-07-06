@@ -28,7 +28,9 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -37,11 +39,14 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -144,6 +149,7 @@ class TalkModeManager internal constructor(
   private val onStoppedByRelay: () -> Unit = {},
   private val talkSpeakClient: TalkSpeechSynthesizing = TalkSpeakClient(session = session),
   private val talkAudioPlayer: TalkAudioPlaying = TalkAudioPlayer(context),
+  private val realtimeCaptureDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
   companion object {
     private const val tag = "TalkMode"
@@ -219,6 +225,12 @@ class TalkModeManager internal constructor(
   private val realtimeCapturePauseLock = Any()
   private var realtimeCapturePause: RealtimeCapturePause? = null
 
+  private val finishingPttLock = Any()
+
+  @Volatile private var finishingPttCaptureId: String? = null
+
+  @Volatile private var finishingPttJob: Job? = null
+
   // Realtime tool calls can complete before their chat final arrives; cache by call/run id until both sides meet.
   private val realtimeToolLock = Any()
   private val realtimeToolRuns = LinkedHashMap<String, RealtimeToolRun>()
@@ -233,6 +245,9 @@ class TalkModeManager internal constructor(
   private var realtimeAudioQueue: Channel<ByteArray>? = null
   private var realtimeAudioWriterJob: Job? = null
   private var realtimePlaybackIdleJob: Job? = null
+
+  @Volatile private var pendingRealtimeOutputClear: CompletableDeferred<Unit>? = null
+  private val realtimeOutputCancellationMutex = Mutex()
 
   @Volatile
   private var realtimePlaybackEndsAtMs = 0L
@@ -297,7 +312,7 @@ class TalkModeManager internal constructor(
     stop()
   }
 
-  /** Cancels work carrying voice/session data before a replacement gateway can connect. */
+  /** Cancels voice/session work before the replacement gateway can connect. */
   fun onGatewayScopeChanging() {
     gatewayGeneration.incrementAndGet()
     gatewayWorkJob.cancel()
@@ -340,6 +355,9 @@ class TalkModeManager internal constructor(
   internal val activePushToTalkCaptureId: String?
     get() = activePttCaptureId
 
+  internal val finishingPushToTalkCaptureId: String?
+    get() = finishingPttCaptureId
+
   /** Starts a push-to-talk capture session for gateway node.invoke callers. */
   suspend fun beginPushToTalk(
     allowNewCapture: Boolean,
@@ -373,11 +391,13 @@ class TalkModeManager internal constructor(
     // prevents a late relay response from opening a second microphone capture.
     val sessionId: String?,
     val pttCaptureId: String,
+    val restartRelay: Boolean = false,
   )
 
   private enum class RealtimeCaptureResume {
     Skipped,
     Resumed,
+    Restart,
     Disconnected,
   }
 
@@ -397,6 +417,9 @@ class TalkModeManager internal constructor(
     // PTT begin is idempotent so gateway retries don't start multiple recognizers.
     activePttCaptureId?.let {
       return PushToTalkStartResult.Existing(TalkPttStartPayload(captureId = it))
+    }
+    finishingPttCaptureId?.let {
+      throw IllegalStateException("PTT_BUSY: previous push-to-talk turn is still finishing")
     }
     if (!isConnected()) {
       _statusText.value = "Gateway not connected"
@@ -422,6 +445,9 @@ class TalkModeManager internal constructor(
         activePttCaptureId?.let {
           return@withContext PushToTalkStartResult.Existing(TalkPttStartPayload(captureId = it))
         }
+        finishingPttCaptureId?.let {
+          throw IllegalStateException("PTT_BUSY: previous push-to-talk turn is still finishing")
+        }
         if (captureGeneration != startGeneration.get() || !canStartCapture()) {
           throw IllegalStateException("NODE_BACKGROUND_UNAVAILABLE: command requires foreground")
         }
@@ -432,8 +458,12 @@ class TalkModeManager internal constructor(
         silenceJob?.cancel()
         silenceJob = null
         listeningMode = false
+        _isListening.value = false
         finalizeInFlight = false
         stopRequested = false
+        recognizer?.cancel()
+        recognizer?.destroy()
+        recognizer = null
         lastTranscript = ""
         lastHeardAtMs = null
         activePttCaptureId = captureId
@@ -446,14 +476,12 @@ class TalkModeManager internal constructor(
           }
           if (
             activePttCaptureId != captureId ||
-              captureGeneration != startGeneration.get() ||
-              !canStartCapture() ||
-              stopRequested
+            captureGeneration != startGeneration.get() ||
+            !canStartCapture() ||
+            stopRequested
           ) {
             throw IllegalStateException("NODE_BACKGROUND_UNAVAILABLE: command requires foreground")
           }
-          recognizer?.cancel()
-          recognizer?.destroy()
           recognizer = SpeechRecognizer.createSpeechRecognizer(context).also { it.setRecognitionListener(listener) }
           startListeningInternal(markListening = true)
         } catch (err: Throwable) {
@@ -526,14 +554,27 @@ class TalkModeManager internal constructor(
       }
 
       _statusText.value = "Thinking…"
-      // Gateway-scoped so a switch drops the stale finalize; the finally still
-      // resumes realtime capture even when the scope cancels this job.
-      gatewayWorkScope.launch {
-        try {
-          finalizeTranscript(transcript)
-        } finally {
-          resumeRealtimeCaptureAfterPushToTalk(captureId)
+      lateinit var finishingJob: Job
+      finishingJob =
+        gatewayWorkScope.launch(start = CoroutineStart.LAZY) {
+          try {
+            finalizeTranscript(transcript)
+          } finally {
+            withContext(NonCancellable + Dispatchers.Main) {
+              resumeRealtimeCaptureAfterPushToTalk(captureId)
+              clearFinishingPushToTalk(captureId, finishingJob)
+            }
+          }
         }
+      // Cancellation can win before a lazy coroutine enters its body, in which
+      // case its finally block never runs. Completion still releases ownership.
+      finishingJob.invokeOnCompletion { clearFinishingPushToTalk(captureId, finishingJob) }
+      // Publish the job before it can run so stop() cannot clear ownership while
+      // an untracked finalizer still uses shared chat and playback state.
+      synchronized(finishingPttLock) {
+        finishingPttCaptureId = captureId
+        finishingPttJob = finishingJob
+        finishingJob.start()
       }
       finishPushToTalk(
         TalkPttStopPayload(captureId = captureId, transcript = transcript, status = "queued"),
@@ -565,10 +606,11 @@ class TalkModeManager internal constructor(
     maxDurationMs: Long = 12_000L,
     canStartCapture: () -> Boolean = { true },
   ): TalkPttOnceStart {
-    if (activePttCaptureId != null) {
+    val busyCaptureId = activePttCaptureId ?: finishingPttCaptureId
+    if (busyCaptureId != null) {
       return TalkPttOnceStart.Busy(
         TalkPttStopPayload(
-          captureId = activePttCaptureId ?: UUID.randomUUID().toString(),
+          captureId = busyCaptureId,
           transcript = null,
           status = "busy",
         ),
@@ -625,6 +667,7 @@ class TalkModeManager internal constructor(
     command: String,
     onComplete: () -> Unit,
   ) {
+    val expectedGatewayStableId = currentGatewayStableId()
     gatewayWorkScope.launch {
       try {
         reloadConfig()
@@ -649,7 +692,7 @@ class TalkModeManager internal constructor(
           cancelActivePlayback()
           _statusText.value = "Speaking…"
           runPlaybackSession(playbackToken) {
-            playAssistant(assistant, playbackToken)
+            playAssistant(assistant, playbackToken, expectedGatewayStableId)
           }
         } else {
           _statusText.value = "No reply"
@@ -668,11 +711,12 @@ class TalkModeManager internal constructor(
   /** Plays one text response through the configured Android/TalkMode TTS output. */
   fun playTtsForText(text: String) {
     val playbackToken = playbackGeneration.incrementAndGet()
+    val expectedGatewayStableId = currentGatewayStableId()
     cancelActivePlayback()
     gatewayWorkScope.launch {
       reloadConfig()
       runPlaybackSession(playbackToken) {
-        playAssistant(text, playbackToken)
+        playAssistant(text, playbackToken, expectedGatewayStableId)
       }
     }
   }
@@ -782,19 +826,22 @@ class TalkModeManager internal constructor(
   }
 
   /** Speaks a chat assistant reply when playback is enabled. */
-  suspend fun speakAssistantReply(text: String) {
+  suspend fun speakAssistantReply(
+    text: String,
+    expectedGatewayStableId: String? = currentGatewayStableId(),
+  ) {
     if (!playbackEnabled) return
+    if (expectedGatewayStableId != null && expectedGatewayStableId != currentGatewayStableId()) return
     val playbackToken = playbackGeneration.incrementAndGet()
     cancelActivePlayback()
     ensureConfigLoaded()
     runPlaybackSession(playbackToken) {
-      playAssistant(text, playbackToken)
+      playAssistant(text, playbackToken, expectedGatewayStableId)
     }
   }
 
   private fun start() {
     if (realtimeSessionId != null || realtimeCaptureJob?.isActive == true) return
-    if (scope.coroutineContext[Job]?.isActive == false) return
     val generation = startGeneration.incrementAndGet()
     stopRequested = false
     listeningMode = true
@@ -819,6 +866,9 @@ class TalkModeManager internal constructor(
     finalizeInFlight = false
     listeningMode = false
     activePttCaptureId = null
+    synchronized(finishingPttLock) {
+      finishingPttJob?.cancel()
+    }
     pttAutoStopEnabled = false
     pttCompletion?.cancel()
     pttCompletion = null
@@ -913,7 +963,6 @@ class TalkModeManager internal constructor(
       throw CancellationException("realtime talk stopped while connecting")
     }
 
-    realtimeOutputSuppressed = false
     val capturePaused =
       synchronized(realtimeCapturePauseLock) {
         // Session publication and capture installation are one transition. PTT
@@ -922,8 +971,10 @@ class TalkModeManager internal constructor(
         val pause = realtimeCapturePause
         if (pause != null) {
           realtimeCapturePause = pause.copy(sessionId = sessionId)
+          realtimeOutputSuppressed = true
           true
         } else {
+          realtimeOutputSuppressed = false
           _isListening.value = true
           _statusText.value = "Listening"
           startRealtimeCaptureLocked(sessionId)
@@ -972,7 +1023,7 @@ class TalkModeManager internal constructor(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
       )
     realtimeAppendJob =
-      gatewayWorkScope.launch(Dispatchers.IO) {
+      gatewayWorkScope.launch(realtimeCaptureDispatcher) {
         for (frame in audioFrames) {
           if (realtimeSessionId != sessionId) continue
           if (isRealtimePlaybackActive()) continue
@@ -1000,7 +1051,7 @@ class TalkModeManager internal constructor(
         }
       }
     realtimeCaptureJob =
-      gatewayWorkScope.launch(Dispatchers.IO) {
+      gatewayWorkScope.launch(realtimeCaptureDispatcher) {
         var audioInput: AndroidAudioInputSession? = null
         try {
           val frameBytes = realtimeSampleRateHz * 2 * realtimeAudioFrameMs / 1000
@@ -1042,10 +1093,17 @@ class TalkModeManager internal constructor(
 
     when (val type = obj["type"].asStringOrNull()) {
       "ready" -> {
+        if (isRealtimeCapturePaused()) return
         _isListening.value = true
         _statusText.value = "Listening"
       }
       "inputAudio" -> {
+        synchronized(realtimeCapturePauseLock) {
+          if (realtimeCapturePause != null) return
+          // Output remains suppressed through the cancelled pre-PTT turn. The
+          // first accepted resumed frame establishes the next provider turn.
+          realtimeOutputSuppressed = false
+        }
         _isListening.value = true
       }
       "audio" -> {
@@ -1061,7 +1119,10 @@ class TalkModeManager internal constructor(
           }
         playRealtimeAudio(bytes)
       }
-      "clear" -> stopRealtimePlayback()
+      "clear" -> {
+        stopRealtimePlayback()
+        pendingRealtimeOutputClear?.complete(Unit)
+      }
       "mark" -> Unit
       "transcript" -> {
         val role = obj["role"].asStringOrNull()
@@ -1081,7 +1142,6 @@ class TalkModeManager internal constructor(
           _lastAssistantText.value = assistantText.trim()
         }
         if (isFinal && role == "user") {
-          realtimeOutputSuppressed = false
           _statusText.value = "Thinking…"
         } else if (isFinal && role == "assistant") {
           scheduleRealtimePlaybackIdle()
@@ -1288,6 +1348,8 @@ class TalkModeManager internal constructor(
         currentSessionId to currentCaptureJobs
       }
     realtimeOutputSuppressed = false
+    pendingRealtimeOutputClear?.cancel()
+    pendingRealtimeOutputClear = null
     if (cancelCapture) {
       captureJobs.first?.cancel()
     }
@@ -1321,14 +1383,33 @@ class TalkModeManager internal constructor(
         val currentSessionId = realtimeSessionId
         val currentCaptureJobs = realtimeCaptureJob to realtimeAppendJob
         realtimeCapturePause = RealtimeCapturePause(sessionId = currentSessionId, pttCaptureId = captureId)
+        realtimeOutputSuppressed = true
         realtimeCaptureJob = null
         realtimeAppendJob = null
         currentCaptureJobs
       }
+    stopRealtimePlayback()
     val (captureJob, appendJob) = captureJobs
     captureJob?.cancelAndJoin()
     appendJob?.cancelAndJoin()
+    // Stop input first so no frame can create new provider output while the
+    // cancellation boundary is being established.
+    if (!cancelRealtimeOutput(reason = "android-push-to-talk")) {
+      Log.w(tag, "realtime output cancellation was not confirmed; closing relay")
+      stopRealtimeRelay(preserveStatus = true)
+      synchronized(realtimeCapturePauseLock) {
+        realtimeCapturePause =
+          RealtimeCapturePause(
+            sessionId = null,
+            pttCaptureId = captureId,
+            restartRelay = true,
+          )
+        realtimeOutputSuppressed = true
+      }
+    }
   }
+
+  private fun isRealtimeCapturePaused(): Boolean = synchronized(realtimeCapturePauseLock) { realtimeCapturePause != null }
 
   internal fun resumeRealtimeCaptureAfterPushToTalk(captureId: String) {
     val outcome =
@@ -1337,8 +1418,16 @@ class TalkModeManager internal constructor(
         if (current.pttCaptureId != captureId || activePttCaptureId != null) {
           return@synchronized RealtimeCaptureResume.Skipped
         }
+        if (!_isEnabled.value || stopRequested) {
+          realtimeCapturePause = null
+          return@synchronized RealtimeCaptureResume.Skipped
+        }
+        if (current.restartRelay && current.sessionId == null) {
+          realtimeCapturePause = null
+          return@synchronized RealtimeCaptureResume.Restart
+        }
         val sessionId = current.sessionId
-        if (!_isEnabled.value || stopRequested || sessionId == null || realtimeSessionId != sessionId) {
+        if (sessionId == null || realtimeSessionId != sessionId) {
           realtimeCapturePause = null
           return@synchronized RealtimeCaptureResume.Skipped
         }
@@ -1356,6 +1445,7 @@ class TalkModeManager internal constructor(
     when (outcome) {
       RealtimeCaptureResume.Skipped -> return
       RealtimeCaptureResume.Resumed -> return
+      RealtimeCaptureResume.Restart -> start()
       RealtimeCaptureResume.Disconnected -> {
         _statusText.value = "Gateway not connected"
         stopRealtimeRelay(preserveStatus = true)
@@ -1929,6 +2019,7 @@ class TalkModeManager internal constructor(
   }
 
   private suspend fun finalizeTranscript(transcript: String) {
+    val expectedGatewayStableId = currentGatewayStableId()
     listeningMode = false
     _isListening.value = false
     _statusText.value = "Thinking…"
@@ -1987,7 +2078,7 @@ class TalkModeManager internal constructor(
       val playbackToken = playbackGeneration.incrementAndGet()
       cancelActivePlayback()
       runPlaybackSession(playbackToken) {
-        playAssistant(assistant, playbackToken)
+        playAssistant(assistant, playbackToken, expectedGatewayStableId)
       }
     } catch (err: Throwable) {
       if (err is CancellationException) {
@@ -2029,6 +2120,18 @@ class TalkModeManager internal constructor(
   ): TalkPttStopPayload {
     completion?.complete(payload)
     return payload
+  }
+
+  private fun clearFinishingPushToTalk(
+    captureId: String,
+    job: Job,
+  ) {
+    synchronized(finishingPttLock) {
+      if (finishingPttCaptureId == captureId && finishingPttJob === job) {
+        finishingPttCaptureId = null
+        finishingPttJob = null
+      }
+    }
   }
 
   private fun buildPrompt(transcript: String): String {
@@ -2196,6 +2299,7 @@ class TalkModeManager internal constructor(
   private suspend fun playAssistant(
     text: String,
     playbackToken: Long,
+    expectedGatewayStableId: String?,
   ) {
     val parsed = TalkDirectiveParser.parse(text)
     if (parsed.unknownKeys.isNotEmpty()) {
@@ -2213,7 +2317,14 @@ class TalkModeManager internal constructor(
 
     try {
       val started = SystemClock.elapsedRealtime()
-      when (val result = talkSpeakClient.synthesize(text = cleaned, directive = directive)) {
+      when (
+        val result =
+          talkSpeakClient.synthesize(
+            text = cleaned,
+            directive = directive,
+            expectedGatewayStableId = expectedGatewayStableId,
+          )
+      ) {
         is TalkSpeakResult.Success -> {
           ensurePlaybackActive(playbackToken)
           markAudioPlaybackStarting(playbackToken)
@@ -2241,6 +2352,8 @@ class TalkModeManager internal constructor(
       _isSpeaking.value = false
     }
   }
+
+  private fun currentGatewayStableId(): String? = gatewayStableId()?.trim()?.takeIf { it.isNotEmpty() }
 
   private suspend fun runPlaybackSession(
     playbackToken: Long,
@@ -2392,15 +2505,17 @@ class TalkModeManager internal constructor(
   fun stopTts() {
     realtimeOutputSuppressed = true
     stopRealtimePlayback()
-    cancelRealtimeOutput(reason = "android-stop-tts")
+    gatewayWorkScope.launch { cancelRealtimeOutput(reason = "android-stop-tts") }
     stopSpeaking(resetInterrupt = true)
     _isSpeaking.value = false
     _statusText.value = "Listening"
   }
 
-  private fun cancelRealtimeOutput(reason: String) {
-    val sessionId = realtimeSessionId ?: return
-    gatewayWorkScope.launch {
+  private suspend fun cancelRealtimeOutput(reason: String): Boolean =
+    realtimeOutputCancellationMutex.withLock {
+      val sessionId = realtimeSessionId ?: return@withLock true
+      val clear = CompletableDeferred<Unit>()
+      pendingRealtimeOutputClear = clear
       try {
         val params =
           buildJsonObject {
@@ -2408,13 +2523,26 @@ class TalkModeManager internal constructor(
             put("reason", JsonPrimitive(reason))
           }
         requestGateway("talk.session.cancelOutput", params.toString(), timeoutMs = 5_000)
+        // The response confirms provider cancellation; clear confirms that the
+        // old playback boundary reached Android before capture can resume.
+        withTimeout(2_000) { clear.await() }
+        true
+      } catch (err: TimeoutCancellationException) {
+        Log.d(tag, "realtime cancelOutput unconfirmed: ${err.message ?: "timeout"}")
+        false
+      } catch (err: CancellationException) {
+        if (!currentCoroutineContext().isActive) throw err
+        Log.d(tag, "realtime cancelOutput interrupted by relay shutdown")
+        false
       } catch (err: Throwable) {
-        if (err !is CancellationException) {
-          Log.d(tag, "realtime cancelOutput ignored: ${err.message ?: err::class.simpleName}")
+        Log.d(tag, "realtime cancelOutput failed: ${err.message ?: err::class.simpleName}")
+        false
+      } finally {
+        if (pendingRealtimeOutputClear === clear) {
+          pendingRealtimeOutputClear = null
         }
       }
     }
-  }
 
   private fun stopSpeaking(resetInterrupt: Boolean = true) {
     playbackGeneration.incrementAndGet()
@@ -2431,7 +2559,7 @@ class TalkModeManager internal constructor(
     abandonAudioFocus()
   }
 
-  private fun shouldAllowSpeechInterrupt(): Boolean = !finalizeInFlight
+  internal fun shouldAllowSpeechInterrupt(): Boolean = !finalizeInFlight && !isRealtimeCapturePaused()
 
   private fun clearListenWatchdog() {
     listenWatchdogJob?.cancel()
@@ -2633,12 +2761,12 @@ class TalkModeManager internal constructor(
 
   private fun ensureInterruptListener() {
     if (!interruptOnSpeech || !_isEnabled.value || !shouldAllowSpeechInterrupt()) return
-    // Don't create a new recognizer when we just destroyed one for TTS (finalizeInFlight=true).
-    // Starting a new recognizer mid-TTS causes audio session conflict that kills AudioTrack
-    // writes (returns 0) and MediaPlayer on OxygenOS/OnePlus devices.
-    if (finalizeInFlight) return
+    // Starting a recognizer during finalization or a paused PTT turn can kill
+    // TTS playback and compete with the realtime recorder for microphone ownership.
     mainHandler.post {
-      if (stopRequested || finalizeInFlight) return@post
+      // Recheck after dispatch so a listener queued before PTT cannot reclaim
+      // the microphone while the full PTT turn still owns it.
+      if (stopRequested || !shouldAllowSpeechInterrupt()) return@post
       if (!SpeechRecognizer.isRecognitionAvailable(context)) return@post
       try {
         if (recognizer == null) {

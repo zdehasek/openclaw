@@ -333,4 +333,44 @@ class ChatControllerModelSelectionTest {
       assertEquals(2, metadataRequests)
       assertTrue(controller.modelCatalog.value.isEmpty())
     }
+
+  @Test
+  fun gatewaySwitchWhileSendWaitsForModelSelectionRejectsStaleSend() =
+    runTest {
+      val patchStarted = CompletableDeferred<Unit>()
+      val releasePatch = CompletableDeferred<Unit>()
+      val requests = mutableListOf<String>()
+      var activeScope = ChatCacheScope(gatewayId = "gateway-a", connectionGeneration = 1L)
+      val controller =
+        ChatController(
+          scope = this,
+          json = json,
+          requestGateway = { method, _ ->
+            requests += method
+            when (method) {
+              "sessions.patch" -> {
+                patchStarted.complete(Unit)
+                releasePatch.await()
+                "{}"
+              }
+              "chat.send" -> """{"runId":"run-stale","status":"ok"}"""
+              else -> "{}"
+            }
+          },
+          cacheScope = { activeScope },
+        )
+      controller.handleGatewayEvent("health", null)
+      controller.setSessionModel("main", "openai/gpt-5")
+      patchStarted.await()
+      val send = async { controller.sendMessageAwaitAcceptance("old target", "off", emptyList()) }
+      yield()
+
+      activeScope = ChatCacheScope(gatewayId = "gateway-b", connectionGeneration = 2L)
+      controller.onGatewayScopeChanging()
+      releasePatch.complete(Unit)
+
+      assertFalse(send.await())
+      assertEquals(listOf("sessions.patch"), requests.filter { it == "sessions.patch" || it == "chat.send" })
+      assertTrue(controller.messages.value.isEmpty())
+    }
 }

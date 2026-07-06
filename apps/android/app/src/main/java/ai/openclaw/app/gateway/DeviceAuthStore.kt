@@ -57,6 +57,7 @@ class DeviceAuthStore(
   private val prefs: SecurePrefs,
 ) : DeviceAuthTokenStore {
   private val json = Json { ignoreUnknownKeys = true }
+  private val authKeyPrefixes = listOf("gateway.deviceToken.", "gateway.deviceTokenMeta.")
 
   override fun loadEntry(
     gatewayId: String,
@@ -109,6 +110,31 @@ class DeviceAuthStore(
     val key = tokenKey(gatewayId, deviceId, role)
     prefs.remove(key)
     prefs.remove(metadataKey(gatewayId, deviceId, role))
+  }
+
+  /** Removes every device/role token owned by one forgotten or re-authenticated gateway. */
+  fun clearGateway(gatewayId: String) {
+    val normalizedGateway = normalizeGatewayId(gatewayId)
+    val keys =
+      prefs.secureKeys().filter { key ->
+        authKeyPrefixes.any { prefix -> gatewayIdFromAuthKey(key, prefix) == normalizedGateway }
+      }
+    prefs.removeSecureKeys(keys)
+  }
+
+  private fun gatewayIdFromAuthKey(
+    key: String,
+    prefix: String,
+  ): String? {
+    if (!key.startsWith(prefix)) return null
+    val suffix = key.removePrefix(prefix)
+    // Device ids are SHA-256 hex (legacy ids were UUID-like), so split the two trailing
+    // device/role segments from the right and preserve dots inside gateway stable ids.
+    val roleSeparator = suffix.lastIndexOf('.')
+    if (roleSeparator <= 0 || roleSeparator == suffix.lastIndex) return null
+    val deviceSeparator = suffix.lastIndexOf('.', startIndex = roleSeparator - 1)
+    if (deviceSeparator <= 0 || deviceSeparator + 1 == roleSeparator) return null
+    return suffix.substring(0, deviceSeparator)
   }
 
   private fun tokenKey(

@@ -139,7 +139,7 @@
     },
     {
       "kind": "ui-state-text",
-      "line": 111,
+      "line": 121,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/MainViewModel.kt",
       "source": "Searching…",
       "surface": "android",
@@ -147,7 +147,7 @@
     },
     {
       "kind": "ui-state-text",
-      "line": 202,
+      "line": 212,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/MainViewModel.kt",
       "source": "Mic off",
       "surface": "android",
@@ -155,7 +155,7 @@
     },
     {
       "kind": "ui-state-text",
-      "line": 212,
+      "line": 222,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/MainViewModel.kt",
       "source": "Off",
       "surface": "android",
@@ -203,7 +203,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 2666,
+      "line": 2683,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/NodeRuntime.kt",
       "source": "Failed: this host requires wss:// or Tailscale Serve. No TLS endpoint detected.",
       "surface": "android",
@@ -211,7 +211,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 2668,
+      "line": 2685,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/NodeRuntime.kt",
       "source": "Failed: secure endpoint reached, but TLS fingerprint verification timed out. Check Tailscale Serve or gateway TLS and retry.",
       "surface": "android",
@@ -219,7 +219,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 2670,
+      "line": 2687,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/NodeRuntime.kt",
       "source": "Failed: couldn't reach the secure gateway endpoint for this host.",
       "surface": "android",
@@ -387,7 +387,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 1286,
+      "line": 1299,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/gateway/GatewaySession.kt",
       "source": "Connecting…",
       "surface": "android",
@@ -395,7 +395,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 1286,
+      "line": 1299,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/gateway/GatewaySession.kt",
       "source": "Reconnecting…",
       "surface": "android",
@@ -2635,7 +2635,7 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 110,
+      "line": 133,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Sessions",
       "surface": "android",
@@ -2643,7 +2643,7 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 111,
+      "line": 134,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Search sessions",
       "surface": "android",
@@ -2651,7 +2651,7 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 112,
+      "line": 135,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Reverse session sort",
       "surface": "android",
@@ -2659,7 +2659,7 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 118,
+      "line": 141,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Recent",
       "surface": "android",
@@ -2667,15 +2667,23 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 119,
+      "line": 142,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Current",
       "surface": "android",
       "id": "native.android.9bc0d0b631dca571"
     },
     {
+      "kind": "ui-named-argument",
+      "line": 143,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Archived",
+      "surface": "android",
+      "id": "native.android.78654c0f198c6df2"
+    },
+    {
       "kind": "conditional-branch",
-      "line": 134,
+      "line": 158,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Newest",
       "surface": "android",
@@ -2683,7 +2691,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 134,
+      "line": 158,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Oldest",
       "surface": "android",
@@ -2691,7 +2699,7 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 137,
+      "line": 161,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Toggle session layout",
       "surface": "android",
@@ -2699,7 +2707,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 142,
+      "line": 166,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Layout: Compact",
       "surface": "android",
@@ -2707,7 +2715,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 142,
+      "line": 166,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Layout: Detailed",
       "surface": "android",
@@ -2715,7 +2723,7 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 154,
+      "line": 178,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Start Chat",
       "surface": "android",
@@ -2723,7 +2731,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 163,
+      "line": 199,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Current session",
       "surface": "android",
@@ -2731,7 +2739,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 163,
+      "line": 199,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "OpenClaw session",
       "surface": "android",
@@ -2739,7 +2747,71 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 261,
+      "line": 244,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Rename session",
+      "surface": "android",
+      "id": "native.android.786774c8a76e50d7"
+    },
+    {
+      "kind": "ui-named-argument",
+      "line": 247,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Rename",
+      "surface": "android",
+      "id": "native.android.f869da474db7cf6e"
+    },
+    {
+      "kind": "ui-named-argument",
+      "line": 266,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "New group",
+      "surface": "android",
+      "id": "native.android.ddbfb1989d641bd2"
+    },
+    {
+      "kind": "ui-named-argument",
+      "line": 269,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Create",
+      "surface": "android",
+      "id": "native.android.3208d7c67e225e7f"
+    },
+    {
+      "kind": "ui-call",
+      "line": 283,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Delete session?",
+      "surface": "android",
+      "id": "native.android.4805fb9d6623e8c0"
+    },
+    {
+      "kind": "ui-call",
+      "line": 284,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "This permanently deletes the session and its transcript.",
+      "surface": "android",
+      "id": "native.android.0c3283a2b2445eae"
+    },
+    {
+      "kind": "ui-call",
+      "line": 292,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Delete",
+      "surface": "android",
+      "id": "native.android.807ba5c6699af2f1"
+    },
+    {
+      "kind": "ui-named-argument",
+      "line": 413,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Pinned",
+      "surface": "android",
+      "id": "native.android.03fd4e5e90f1afe7"
+    },
+    {
+      "kind": "ui-named-argument",
+      "line": 419,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Workspace",
       "surface": "android",
@@ -2747,7 +2819,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 262,
+      "line": 420,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "OpenClaw",
       "surface": "android",
@@ -2755,7 +2827,63 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 317,
+      "line": 470,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Pin",
+      "surface": "android",
+      "id": "native.android.6637da0312da85f9"
+    },
+    {
+      "kind": "conditional-branch",
+      "line": 470,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Unpin",
+      "surface": "android",
+      "id": "native.android.fb512b81634fa8c4"
+    },
+    {
+      "kind": "conditional-branch",
+      "line": 474,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Mark as read",
+      "surface": "android",
+      "id": "native.android.b75c8710d4537222"
+    },
+    {
+      "kind": "conditional-branch",
+      "line": 474,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Mark as unread",
+      "surface": "android",
+      "id": "native.android.a9619e8ed4fd6aa2"
+    },
+    {
+      "kind": "conditional-branch",
+      "line": 533,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Group name",
+      "surface": "android",
+      "id": "native.android.54c10a1eec2fa17c"
+    },
+    {
+      "kind": "conditional-branch",
+      "line": 533,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Name",
+      "surface": "android",
+      "id": "native.android.91851a0eb519765f"
+    },
+    {
+      "kind": "ui-call",
+      "line": 543,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "Cancel",
+      "surface": "android",
+      "id": "native.android.4e1ffc65a44efec5"
+    },
+    {
+      "kind": "conditional-branch",
+      "line": 616,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "No sessions yet",
       "surface": "android",
@@ -2763,7 +2891,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 318,
+      "line": 617,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "No current session",
       "surface": "android",
@@ -2771,7 +2899,15 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 324,
+      "line": 618,
+      "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
+      "source": "No archived sessions",
+      "surface": "android",
+      "id": "native.android.acbcc9c9ea53d8c0"
+    },
+    {
+      "kind": "conditional-branch",
+      "line": 624,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Start a new conversation and it will show up here.",
       "surface": "android",
@@ -2779,7 +2915,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 325,
+      "line": 625,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
       "source": "Open Chat to start or resume the current session.",
       "surface": "android",
@@ -2787,11 +2923,11 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 340,
+      "line": 626,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/SessionsScreen.kt",
-      "source": "Main session",
+      "source": "Archived sessions will show up here.",
       "surface": "android",
-      "id": "native.android.6ab7c2c111f866ba"
+      "id": "native.android.085515989f8a2022"
     },
     {
       "kind": "ui-named-argument",
@@ -5627,7 +5763,7 @@
     },
     {
       "kind": "ui-call",
-      "line": 179,
+      "line": 199,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatComposer.kt",
       "source": "Type a message…",
       "surface": "android",
@@ -5635,7 +5771,7 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 189,
+      "line": 209,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatComposer.kt",
       "source": "Gateway is offline. Text messages are queued and sent after reconnecting.",
       "surface": "android",
@@ -5643,7 +5779,7 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 218,
+      "line": 238,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatComposer.kt",
       "source": "Select thinking level",
       "surface": "android",
@@ -5651,7 +5787,7 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 242,
+      "line": 262,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatComposer.kt",
       "source": "Attach",
       "surface": "android",
@@ -5659,7 +5795,7 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 250,
+      "line": 270,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatComposer.kt",
       "source": "Refresh",
       "surface": "android",
@@ -5667,7 +5803,7 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 258,
+      "line": 278,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatComposer.kt",
       "source": "Abort",
       "surface": "android",
@@ -5675,7 +5811,7 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 303,
+      "line": 323,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatComposer.kt",
       "source": "Send",
       "surface": "android",
@@ -5683,7 +5819,7 @@
     },
     {
       "kind": "ui-named-argument",
-      "line": 329,
+      "line": 349,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatComposer.kt",
       "source": "No commands found",
       "surface": "android",
@@ -6387,7 +6523,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 228,
+      "line": 229,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/MicCaptureManager.kt",
       "source": "Speaking · waiting for reply",
       "surface": "android",
@@ -6395,7 +6531,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 228,
+      "line": 229,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/MicCaptureManager.kt",
       "source": "Speaking…",
       "surface": "android",
@@ -6403,7 +6539,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 307,
+      "line": 308,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/MicCaptureManager.kt",
       "source": "Mic on · waiting for gateway",
       "surface": "android",
@@ -6411,7 +6547,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 449,
+      "line": 450,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/MicCaptureManager.kt",
       "source": "Mic off",
       "surface": "android",
@@ -6419,7 +6555,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 449,
+      "line": 450,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/MicCaptureManager.kt",
       "source": "Mic off · sending…",
       "surface": "android",
@@ -6427,7 +6563,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 515,
+      "line": 516,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/MicCaptureManager.kt",
       "source": "Listening · sending queued voice",
       "surface": "android",
@@ -6435,7 +6571,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 515,
+      "line": 516,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/MicCaptureManager.kt",
       "source": "Sending queued voice",
       "surface": "android",
@@ -6443,7 +6579,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 555,
+      "line": 596,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/TalkModeManager.kt",
       "source": "Listening",
       "surface": "android",
@@ -6451,7 +6587,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 555,
+      "line": 596,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/TalkModeManager.kt",
       "source": "Ready",
       "surface": "android",
@@ -6459,7 +6595,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 959,
+      "line": 1010,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/TalkModeManager.kt",
       "source": "Off",
       "surface": "android",
@@ -6467,7 +6603,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 960,
+      "line": 1011,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/TalkModeManager.kt",
       "source": "Talk failed: Realtime provider closed unexpectedly.",
       "surface": "android",
@@ -6475,7 +6611,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 961,
+      "line": 1012,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/TalkModeManager.kt",
       "source": "Talk failed: Realtime provider closed: $reason",
       "surface": "android",
@@ -6483,7 +6619,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 1964,
+      "line": 2055,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/TalkModeManager.kt",
       "source": "Aborted",
       "surface": "android",
@@ -6491,7 +6627,7 @@
     },
     {
       "kind": "conditional-branch",
-      "line": 1964,
+      "line": 2055,
       "path": "apps/android/app/src/main/java/ai/openclaw/app/voice/TalkModeManager.kt",
       "source": "Chat error",
       "surface": "android",
