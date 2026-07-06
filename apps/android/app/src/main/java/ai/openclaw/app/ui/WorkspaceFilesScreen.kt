@@ -74,12 +74,13 @@ internal fun WorkspaceFilesScreen(
   viewModel: MainViewModel,
   onBack: () -> Unit,
 ) {
+  val activeGatewayStableId by viewModel.activeGatewayStableId.collectAsState()
   val mainSessionKey by viewModel.mainSessionKey.collectAsState()
   val gatewayDefaultAgentId by viewModel.gatewayDefaultAgentId.collectAsState()
 
-  // Runtime routing derives the active agent from these two facts. Re-key the
-  // local browser with the same facts so paths from one agent never cross over.
-  key(mainSessionKey, gatewayDefaultAgentId) {
+  // Runtime routing derives the endpoint and active agent from these facts. Re-key the
+  // local browser with the same scope so paths and previews never cross gateways or agents.
+  key(activeGatewayStableId, mainSessionKey, gatewayDefaultAgentId) {
     var pathStack by rememberSaveable { mutableStateOf(listOf("")) }
     var previewPath by rememberSaveable { mutableStateOf<String?>(null) }
 

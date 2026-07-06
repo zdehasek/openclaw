@@ -185,7 +185,7 @@ class ChatControllerCommandControlsTest {
           json = json,
           requestGateway = { _, _ -> error("gateway-bound request expected") },
           requestGatewayForGateway = { gatewayId, method, _ ->
-            require(method == "commands.list")
+            require(method == "chat.metadata")
             if (gatewayId == "gateway-a") gatewayAResponse.await() else commandResponse("gateway-b")
           },
           cacheScope = { cacheScope },

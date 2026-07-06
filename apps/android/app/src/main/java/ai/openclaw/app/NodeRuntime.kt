@@ -3185,8 +3185,9 @@ class NodeRuntime private constructor(
     gatewayScope: GatewayDataScope,
     method: String,
     paramsJson: String?,
+    timeoutMs: Long = 15_000,
   ): String {
-    val response = operatorSession.requestForEndpoint(gatewayScope.stableId, method, paramsJson)
+    val response = operatorSession.requestForEndpoint(gatewayScope.stableId, method, paramsJson, timeoutMs)
     if (!isGatewayDataScopeCurrent(gatewayScope)) throw CancellationException("gateway scope changed")
     return response
   }
@@ -3234,25 +3235,27 @@ class NodeRuntime private constructor(
     path: String?,
     offset: Int? = null,
   ): GatewayWorkspaceListing {
+    val gatewayScope = captureGatewayDataScope() ?: throw CancellationException("gateway disconnected")
     val params =
       buildJsonObject {
         put("agentId", JsonPrimitive(workspaceAgentId()))
         if (!path.isNullOrEmpty()) put("path", JsonPrimitive(path))
         if (offset != null && offset > 0) put("offset", JsonPrimitive(offset))
       }
-    val res = operatorSession.request("agents.workspace.list", params.toString())
+    val res = requestGatewayData(gatewayScope, "agents.workspace.list", params.toString())
     return parseWorkspaceListing(json.parseToJsonElement(res))
       ?: throw IllegalStateException("agents.workspace.list returned no listing")
   }
 
   /** Fetches one workspace file preview (UTF-8 text or base64 image). */
   suspend fun fetchWorkspaceFile(path: String): GatewayWorkspaceFile {
+    val gatewayScope = captureGatewayDataScope() ?: throw CancellationException("gateway disconnected")
     val params =
       buildJsonObject {
         put("agentId", JsonPrimitive(workspaceAgentId()))
         put("path", JsonPrimitive(path))
       }
-    val res = operatorSession.request("agents.workspace.get", params.toString(), timeoutMs = 30_000)
+    val res = requestGatewayData(gatewayScope, "agents.workspace.get", params.toString(), timeoutMs = 30_000)
     return parseWorkspaceFile(json.parseToJsonElement(res))
       ?: throw IllegalStateException("agents.workspace.get returned no file")
   }

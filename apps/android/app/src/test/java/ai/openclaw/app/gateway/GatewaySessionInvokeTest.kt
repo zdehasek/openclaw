@@ -134,6 +134,47 @@ class GatewaySessionInvokeTest {
     }
 
   @Test
+  fun endpointBoundRequestRejectsDifferentConnectedGatewayWithoutSending() =
+    runBlocking {
+      val json = testJson()
+      val connected = CompletableDeferred<Unit>()
+      val lastDisconnect = AtomicReference("")
+      val unexpectedRequests = AtomicInteger(0)
+      val server =
+        startGatewayServer(json) { webSocket, id, method, _ ->
+          if (method == "connect") {
+            webSocket.send(connectResponseFrame(id))
+          } else {
+            unexpectedRequests.incrementAndGet()
+          }
+        }
+      val harness =
+        createNodeHarness(
+          connected = connected,
+          lastDisconnect = lastDisconnect,
+        ) { GatewaySession.InvokeResult.ok("""{"handled":true}""") }
+
+      try {
+        connectNodeSession(harness.session, server.port)
+        awaitConnectedOrThrow(connected, lastDisconnect, server)
+
+        val result =
+          runCatching {
+            harness.session.requestForEndpoint(
+              expectedEndpointStableId = "different-gateway",
+              method = "agents.workspace.list",
+              paramsJson = "{}",
+            )
+          }
+
+        assertTrue(result.exceptionOrNull() is GatewayRequestNotEnqueued)
+        assertEquals(0, unexpectedRequests.get())
+      } finally {
+        shutdownHarness(harness, server)
+      }
+    }
+
+  @Test
   fun disconnectFailsPendingRpcWithUnknownOutcomeWithoutWaitingForTimeout() {
     runBlocking {
       val json = testJson()
