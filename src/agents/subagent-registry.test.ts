@@ -3937,6 +3937,59 @@ describe("subagent registry seam flow", () => {
     expect(mocks.runSubagentAnnounceFlow).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps stale-looking detached runs alive when session files have recent activity", async () => {
+    mocks.callGateway.mockImplementation(async (request: { method?: string }) => {
+      if (request.method === "agent.wait") {
+        return { status: "pending" };
+      }
+      return {};
+    });
+    const createdAt = Date.parse("2026-03-24T11:59:00Z");
+    const now = createdAt + 120_000;
+    const transcriptDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-active-subagent-"));
+    const transcriptFile = path.join(transcriptDir, "child.jsonl");
+    const trajectoryFile = path.join(transcriptDir, "child.trajectory.jsonl");
+    await fs.writeFile(transcriptFile, '{"type":"session"}\n');
+    await fs.writeFile(trajectoryFile, '{"type":"tool.call"}\n');
+    await fs.utimes(transcriptFile, new Date(now - 1_000), new Date(now - 1_000));
+    await fs.utimes(trajectoryFile, new Date(now - 1_000), new Date(now - 1_000));
+
+    mocks.loadSessionStore.mockReturnValue({
+      "agent:main:subagent:active-files": {
+        sessionId: "sess-child",
+        updatedAt: createdAt,
+        status: "running",
+      },
+    });
+
+    mod.addSubagentRunForTests({
+      runId: "run-active-session-files",
+      childSessionKey: "agent:main:subagent:active-files",
+      requesterSessionKey: "agent:main:main",
+      requesterDisplayKey: "main",
+      task: "keep active file-backed run alive",
+      cleanup: "keep",
+      createdAt,
+      startedAt: createdAt,
+      sessionStartedAt: createdAt,
+      execution: {
+        status: "running",
+        startedAt: createdAt,
+        transcriptFile,
+      },
+    });
+
+    vi.setSystemTime(now);
+    await mod.testing.sweepOnceForTests();
+
+    const run = mod
+      .listSubagentRunsForRequester("agent:main:main")
+      .find((entry) => entry.runId === "run-active-session-files");
+    expect(run?.endedAt).toBeUndefined();
+    expect(run?.outcome).toBeUndefined();
+    expect(mocks.runSubagentAnnounceFlow).not.toHaveBeenCalled();
+  });
+
   it("requeues orphan recovery instead of keeping restart-aborted stale runs stuck as running", async () => {
     mocks.callGateway.mockImplementation(async (request: { method?: string }) => {
       if (request.method === "agent.wait") {

@@ -3,6 +3,7 @@
  *
  * Owns registration, lifecycle, delivery retry, steering, orphan recovery, persistence, and cleanup for child runs.
  */
+import { statSync } from "node:fs";
 import type { cleanupBrowserSessionsForLifecycleEnd } from "../browser-lifecycle-cleanup.js";
 import { getRuntimeConfig } from "../config/config.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
@@ -244,6 +245,8 @@ const SESSION_RUN_TTL_MS = 5 * 60_000; // 5 minutes
 const PENDING_LIFECYCLE_TERMINAL_TTL_MS = 5 * 60_000; // 5 minutes
 /** Grace period before treating a "running" subagent without a live run context as stale. */
 const STALE_ACTIVE_SUBAGENT_GRACE_MS = process.env.OPENCLAW_TEST_FAST === "1" ? 1_000 : 60_000;
+const STALE_ACTIVE_SUBAGENT_FILE_ACTIVITY_GRACE_MS =
+  process.env.OPENCLAW_TEST_FAST === "1" ? 5_000 : 15 * 60_000;
 const SUSPENDED_DELIVERY_CRON_EXPIRY_MS = 2 * 60 * 60_000;
 const SUSPENDED_DELIVERY_SUBAGENT_EXPIRY_MS = 6 * 60 * 60_000;
 const SUSPENDED_DELIVERY_INTERACTIVE_EXPIRY_MS = 24 * 60 * 60_000;
@@ -996,6 +999,42 @@ async function retireSupersededSubagentRun(runId: string, entry: SubagentRunReco
   }
 }
 
+function resolveRecentSubagentSessionActivityAt(entry: SubagentRunRecord): number | undefined {
+  const candidates: string[] = [];
+  const transcriptFile = entry.execution?.transcriptFile?.trim();
+  if (transcriptFile) {
+    candidates.push(transcriptFile);
+    if (transcriptFile.endsWith(".jsonl")) {
+      candidates.push(`${transcriptFile.slice(0, -".jsonl".length)}.trajectory.jsonl`);
+    }
+  }
+
+  let latest: number | undefined;
+  for (const file of candidates) {
+    try {
+      const mtimeMs = statSync(file).mtimeMs;
+      if (Number.isFinite(mtimeMs) && (latest === undefined || mtimeMs > latest)) {
+        latest = mtimeMs;
+      }
+    } catch {
+      // Missing transcript files should not mask genuinely stale runs.
+    }
+  }
+  return latest;
+}
+
+function hasRecentSubagentSessionActivity(entry: SubagentRunRecord, now: number): boolean {
+  const activityAt = resolveRecentSubagentSessionActivityAt(entry);
+  if (activityAt === undefined) {
+    return false;
+  }
+  const startedAt = entry.startedAt ?? entry.createdAt;
+  if (Number.isFinite(startedAt) && activityAt < startedAt) {
+    return false;
+  }
+  return now - activityAt < STALE_ACTIVE_SUBAGENT_FILE_ACTIVITY_GRACE_MS;
+}
+
 async function sweepSubagentRuns() {
   if (sweepInProgress) {
     return;
@@ -1046,6 +1085,9 @@ async function sweepSubagentRuns() {
         const hasLiveRunContext = Boolean(getAgentRunContext(runId));
         const activeAgeMs = now - (entry.startedAt ?? entry.createdAt);
         if (!hasLiveRunContext && activeAgeMs >= STALE_ACTIVE_SUBAGENT_GRACE_MS) {
+          if (hasRecentSubagentSessionActivity(entry, now)) {
+            continue;
+          }
           const orphanReason = resolveSubagentRunOrphanReason({
             entry,
           });
